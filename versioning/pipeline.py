@@ -181,7 +181,8 @@ CREATE TABLE IF NOT EXISTS law_commit_sources (
   source_codice TEXT,
   source_label TEXT NOT NULL,
   event_date TEXT,
-  match_method TEXT NOT NULL CHECK (match_method IN ('lifecycle_delta', 'lifecycle_date', 'textual_mod')),
+  match_method TEXT NOT NULL CHECK (match_method IN
+    ('lifecycle_delta', 'lifecycle_date', 'textual_mod', 'repeal_text', 'vacatio_legis')),
   confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('high', 'medium', 'low')),
   UNIQUE (commit_id, source_urn)
 );
@@ -1750,7 +1751,7 @@ def main() -> None:
     )
     parser.add_argument("--verify", metavar="SQLITE_PATH", help="Esegue la suite di verifica integrita su un DB SQLite esistente")
     parser.add_argument("--verify-report-out", help="Percorso del JSON di report per --verify")
-    parser.add_argument("--expected-acts", type=int, help="Numero atteso di atti per la verifica copertura (es. 200156)")
+    parser.add_argument("--expected-acts", type=int, help="Numero atteso di atti per la verifica copertura (es. 205125)")
     parser.add_argument(
         "--round-trip-sample",
         type=int,

@@ -57,7 +57,7 @@ class CommitSourceRecord:
     source_codice: str | None
     source_label: str
     event_date: str | None
-    match_method: str  # "lifecycle_delta" | "lifecycle_date" | "textual_mod"
+    match_method: str  # "lifecycle_delta" | "lifecycle_date" | "textual_mod" | "repeal_text" | "vacatio_legis"
     act_key: tuple[str, str, str] | None = None
     confidence: str = "medium"  # "high" | "medium" | "low"
 
@@ -150,6 +150,15 @@ def _count_words(text: str) -> int:
 _DIFF_TOKEN_RE = re.compile(r"(?:\w+|[^\w\s])\s*", re.UNICODE)
 _PUNCT_ONLY_RE = re.compile(r"^[^\w]*$", re.UNICODE)
 SIMILARITY_FLOOR = 0.35
+# La legge entra in vigore il quindicesimo giorno dopo la Gazzetta, ma Normattiva puo registrarla gia nella versione
+# precedente (art. 111 Cost.: GU 23/12/1999, vigenza 07/01/2000). Si accetta solo lo scarto esatto.
+VACATIO_LEGIS_DAYS = 15
+_MONTHS = ("GENNAIO", "FEBBRAIO", "MARZO", "APRILE", "MAGGIO", "GIUGNO", "LUGLIO", "AGOSTO", "SETTEMBRE", "OTTOBRE",
+           "NOVEMBRE", "DICEMBRE")
+_REPEALING_ACT_RE = re.compile(
+    r"\b(?:ABROGAT|SOPPRESS)[OAIE] D(?:AL|ALLA|ALL'|A)\s*[^,;()]{0,40}?(\d{1,2})°? (" + "|".join(_MONTHS)
+    + r") (\d{4}), ?N\. ?(\d+)"
+)
 MAX_MID_TOKENS = 12000
 
 
@@ -297,12 +306,23 @@ def ev_d_is_in_window(ev_d: date | None, prev_d: date | None, curr_d: date | Non
     return prev_d is None or ev_d > prev_d
 
 
+def _repealing_acts(text: str) -> list[tuple[str, str]]:
+    """(data, numero) degli atti in "COMMA ABROGATO DAL D.L. 27 DICEMBRE 2000, N. 392"."""
+    return [
+        (f"{year}-{_MONTHS.index(month) + 1:02d}-{int(day):02d}", num)
+        for day, month, year, num in _REPEALING_ACT_RE.findall(text)
+    ]
+
+
 def _resolve_commit_sources(
     prev_parsed: ParsedVersion,
     curr_parsed: ParsedVersion,
     prev_vigenza: str | None,
     curr_vigenza: str | None,
     changed_eids: set[str],
+    text_changed: bool = False,
+    repeal_texts: tuple[str, ...] = (),
+    only_repeals: bool = False,
 ) -> list[CommitSourceRecord]:
     """Collega il commit agli atti modificanti incrociando lifecycle, date e textualMod.
 
@@ -351,6 +371,25 @@ def _resolve_commit_sources(
             for delta_days, ev in window_matches:
                 if delta_days <= min_delta + 5:
                     add_source(ev, "lifecycle_date", "low")
+
+    # Se i metadati non dicono la fonte: prima la formula di abrogazione scritta nel testo, poi la vacatio legis.
+    # Vale solo un atto gia presente fra gli eventi di Normattiva: se non c'e, la fonte resta sconosciuta.
+    if not sources_by_urn and repeal_texts:
+        cited = {ref for text in repeal_texts for ref in _repealing_acts(text)}
+        for ev in curr_parsed.events:
+            if ev.act_key and not ev.source_id.startswith("ro") and ev.act_key[1:] in cited:
+                # La formula vale per il nodo abrogato: se la versione cambia anche altro, non copre tutto
+                add_source(ev, "repeal_text", "high" if only_repeals else "medium")
+    if not sources_by_urn and text_changed and curr_d is not None:
+        for ev in curr_parsed.events:
+            ev_d = _parse_iso_date(ev.date)
+            if ev.source_id.startswith("ro") or "/circolare/" in ev.source_urn or ev_d is None:
+                continue
+            # I decreti-legge entrano in vigore subito: 15 giorni dopo sarebbe una coincidenza
+            if ev.act_key and "DECRETO_LEGGE" in ev.act_key[0]:
+                continue
+            if (curr_d - ev_d).days == VACATIO_LEGIS_DAYS:
+                add_source(ev, "vacatio_legis", "medium")
 
     if changed_eids:
         # passiveModifications e cumulativo: si considerano solo le textualMod nuove
@@ -788,6 +827,11 @@ def build_act_history(
                 prev_vigenza=prev_entry.vigenza_date,
                 curr_vigenza=entry.vigenza_date,
                 changed_eids=changed_eids,
+                text_changed=bool(content_diffs) and entry.version_num != SNAPSHOT_VERSION_NUM,
+                repeal_texts=tuple(
+                    curr_map[d.node_key][0].text for d in content_diffs if d.change_type == "repealed"
+                ),
+                only_repeals=all(d.change_type == "repealed" for d in content_diffs),
             )
             summary = build_commit_summary(commit_type, len(parsed.nodes), diffs, sources)
             effective_date, date_precision = compute_effective_date(

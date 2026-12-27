@@ -175,6 +175,7 @@ _TRAILING_NOTE_ANCHOR_RE = re.compile(
     re.UNICODE,
 )
 _ANCHOR_TAIL_CHARS = 120
+_NOTE_ANCHOR_ONLY_RE = re.compile(r"(?:\(\(?\s*\d{1,4}[a-zA-Z]?\s*\)?\)?\s*)+")
 # Le "Note all'art. N:" di Normattiva sono redazionali: si taglia da li alla fine del nodo
 _NOTE_ALL_ART_RE = re.compile(r"(?:^|\s)Not[ae]\s+all'art(?:icolo|\.)?\s*[\w\-]+\s*:.*$", re.DOTALL)
 _NBSP_RE = re.compile(r"[\u00a0\u2007\u202f\u200b]")
@@ -611,7 +612,16 @@ def parse_akn_bytes(raw_bytes: bytes) -> ParsedVersion:
                 if in_body_notes and not p_num:
                     editorial_notes_count += 1
                     continue
-                in_body_notes = not p_num and bool(p_text) and not clean_node_text(p_text)
+                # Un paragrafo con il solo marcatore "((" o "))" non e una nota: il comma che segue e legge
+                # e un paragrafo con il solo rimando "((171))" e una nota, non un comma
+                if (
+                    not p_num
+                    and p_text
+                    and (not strip_editorial_markers(p_text) or _NOTE_ANCHOR_ONLY_RE.fullmatch(p_text))
+                    and para.find(f".//{NS}point") is None
+                ):
+                    continue
+                in_body_notes = not p_num and bool(strip_editorial_markers(p_text)) and not clean_node_text(p_text)
                 if in_body_notes:
                     editorial_notes_count += 1
                     continue

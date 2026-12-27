@@ -43,7 +43,7 @@ from .extract_akn import (
 )
 
 # Rimandi a nota in coda a un frammento, anche da soli (". (32)")
-_ANCHORS_RE = re.compile(r"(?:\s*\(\(?\s*\d{1,4}(?!\d)[a-zA-Z]?\s*\)\)?|\s+\d{1,4}(?!\d))+[\s)]*$")
+_ANCHORS_RE = re.compile(r"(?:\s*\(\(?\s*\d{1,4}(?!\d)[a-zA-Z]?\s*\)?\)?|\s+\d{1,4}(?!\d))+[\s)]*$")
 _KINDS = ("anchor", "aggiornamento", "nota_all_art", "lost")
 
 

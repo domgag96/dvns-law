@@ -458,6 +458,39 @@ class ActIdentityTests(unittest.TestCase):
             self.assertEqual(verify_sqlite(db)["checks"]["data_quality_warnings"]["wrong_act_in_file"], 1)
 
 
+class RecheckTests(unittest.TestCase):
+    """Ricontrollo del 27/12/2026."""
+
+    def test_marker_only_paragraph_does_not_hide_next_subsection(self) -> None:
+        # Codice della strada, art. 93-bis: "((" da solo in un paragrafo, poi un comma senza <num>
+        def p(text: str) -> str:
+            return f"<paragraph><content><p>{text}</p></content></paragraph>"
+
+        raw = _xml(_art("Primo comma.", extra=p("))") + p("((2. Secondo comma di legge.))") + p("((171))") + p("((")
+                        + p("9. Nono comma)) ----- AGGIORNAMENTO (1) Nota.") + p("--- AGGIORNAMENTO (171) La L. 1")
+                        + p("seguito della nota")))
+        texts = [n.text for n in parse_akn_bytes(raw).nodes if n.node_type == "paragraph"]
+        self.assertEqual(texts, ["Primo comma.", "2. Secondo comma di legge.", "9. Nono comma"])
+        self.assertEqual(coverage_of(raw)["chars"].get("lost", 0), 0)
+
+    def _sources(self, new_text: str, vigenza: str, gu: str = "2021-05-17", tipo: str = "legge"):
+        ev = f'<eventRef date="{gu}" eId="e1" source="#rp1"/>'
+        ref = f'<passiveRef eId="rp1" href="/akn/it/act/{tipo}/stato/2021-05-10/77/!main" showAs="L. 77"/>'
+        res, _ = _history(*(_xml(_art(t), lifecycle=ev, refs=ref) for t in ("uno", "due", new_text)),
+                          vigenze=[None, "2021-05-20", vigenza])
+        return [(s.source_label, s.match_method, s.confidence) for s in res.commits[2].sources]
+
+    def test_source_already_registered_before_it_takes_effect(self) -> None:
+        self.assertEqual(self._sources("tre", "2021-06-01"), [("L. 77", "vacatio_legis", "medium")])
+        self.assertEqual(self._sources("tre", "2021-06-02"), [])  # scarto diverso da 15 giorni: non si indovina
+        self.assertEqual(self._sources("tre", "2021-06-01", tipo="decreto.legge"), [])
+
+    def test_source_cited_by_repeal_text(self) -> None:
+        self.assertEqual(self._sources("COMMA ABROGATO DALLA L. 10 MAGGIO 2021, N. 77.", "2021-09-01"),
+                         [("L. 77", "repeal_text", "high")])
+        self.assertEqual(self._sources("COMMA ABROGATO DALLA L. 10 MAGGIO 2021, N. 78.", "2021-09-01"), [])
+
+
 class PipelineAndVerifyTests(unittest.TestCase):
     def _corpus(self, root: Path, files: dict[str, bytes | None]) -> Path:
         (root / "nm").mkdir(parents=True)

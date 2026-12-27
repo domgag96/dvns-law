@@ -148,7 +148,7 @@ create table if not exists law_versioning.law_commit_sources (
   source_label text not null,
   event_date date,
   match_method text not null check (
-    match_method in ('lifecycle_delta', 'lifecycle_date', 'textual_mod')
+    match_method in ('lifecycle_delta', 'lifecycle_date', 'textual_mod', 'repeal_text', 'vacatio_legis')
   ),
   confidence text not null default 'medium' check (confidence in ('high', 'medium', 'low')),
   unique (commit_id, source_urn)
@@ -167,7 +167,7 @@ create extension if not exists pg_trgm;
 create index if not exists law_acts_titolo_trgm_idx
   on law_versioning.law_acts using gin (titolo gin_trgm_ops);
 
--- 9. Accesso da Supabase: sola lettura per anon/authenticated, scrittura solo service_role.
+-- 9. Accesso da Supabase: sola lettura per anon/authenticated, scrittura solo del proprietario (postgres).
 -- Lo schema va aggiunto agli "Exposed schemas" dell'API solo se la UI lo legge via PostgREST.
 grant usage on schema law_versioning to anon, authenticated;
 grant select on all tables in schema law_versioning to anon, authenticated;

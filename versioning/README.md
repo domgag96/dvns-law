@@ -52,9 +52,22 @@ Le correzioni cambiano hash e diff: il DB va **rigenerato da zero** (`--reset` o
 - **`--verify`**: i controlli che passavano per costruzione sono stati sostituiti (diff senza cambiamenti visibili, contatori dei commit, vigenze monotone, URN locali non risolti, round trip, copertura con `--expected-acts`), piu una sezione `data_quality_warnings` che non blocca.
 - **Schema**: `unique` su `version_id`, `parent_commit_id` e `(act_codice, version_seq)`; FK composite atto/versione; indice `(act_codice, node_key, commit_id)` per la storia di un articolo; `pg_trgm` sui titoli; RLS con sola lettura per `anon`/`authenticated`.
 
+## Correzioni dopo il ricontrollo del 27/12/2026
+
+Cambiano nodi, diff e fonti: anche qui il DB va **rigenerato da zero**.
+
+- **Commi persi**: un paragrafo con il solo marcatore `((` o `))` era scambiato per una nota e il comma senza numero che lo seguiva spariva (es. Codice della strada, art. 93-bis, comma 2).
+- **Rimandi a nota**: un paragrafo con il solo rimando (`((171))`) non diventa piu un nodo.
+- **Fonti**: due metodi nuovi, usati solo quando i metadati non indicano la fonte e solo per atti gia presenti fra gli eventi di Normattiva. `repeal_text` legge la formula nel testo ("COMMA ABROGATO DAL D.L. 27 DICEMBRE 2000, N. 392"). `vacatio_legis` accetta un atto pubblicato esattamente 15 giorni prima della vigenza, esclusi i decreti-legge che entrano in vigore subito.
+- **Dati della pagina pubblica**: `export_studio.py` produce i numeri del sito. Le due versioni del Codice appalti contate come solo formato sono indicate per atto e data, non per id del commit, che cambia a ogni ricostruzione.
+
 ## Esecuzione locale
 
-Dalla root del repository:
+Serve Python 3.11 o successivo. Dalla root del repository:
+
+```bash
+pip install -r versioning/requirements.txt
+```
 
 ```bash
 # Blocco MVP (11 atti principali)
@@ -81,8 +94,14 @@ python3 -m versioning.pipeline \
 # Verifica integrita completa sul DB SQLite generato
 python3 -m versioning.pipeline \
   --verify /tmp/law_versioning_full.sqlite \
-  --expected-acts 200156 \
+  --expected-acts 205125 \
   --verify-report-out /tmp/verify_report.json
+```
+
+Numeri della pagina pubblica, dal DB verificato:
+
+```bash
+python3 -m versioning.export_studio --db /tmp/law_versioning_full.sqlite --as-of 2026-12-23 --out-dir /tmp/studio
 ```
 
 ## Test automatici

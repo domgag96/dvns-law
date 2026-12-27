@@ -148,7 +148,7 @@ create table if not exists law_versioning.law_commit_sources (
   source_label text not null,
   event_date date,
   match_method text not null check (
-    match_method in ('lifecycle_delta', 'lifecycle_date', 'textual_mod', 'repeal_text', 'vacatio_legis')
+    match_method in ('lifecycle_delta', 'lifecycle_date', 'textual_mod', 'repeal_text', 'vacatio_legis', 'editorial_note')
   ),
   confidence text not null default 'medium' check (confidence in ('high', 'medium', 'low')),
   unique (commit_id, source_urn)

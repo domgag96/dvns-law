@@ -31,6 +31,7 @@ from versioning.extract_akn import (
     parse_version_tag,
     split_act_ids,
     strip_editorial_markers,
+    strip_note_anchors,
 )
 from versioning.pipeline import init_sqlite, load_into_sqlite, run_pipeline, verify_sqlite
 
@@ -484,6 +485,47 @@ class RecheckTests(unittest.TestCase):
         self.assertEqual(self._sources("tre", "2021-06-01"), [("L. 77", "vacatio_legis", "medium")])
         self.assertEqual(self._sources("tre", "2021-06-02"), [])  # scarto diverso da 15 giorni: non si indovina
         self.assertEqual(self._sources("tre", "2021-06-01", tipo="decreto.legge"), [])
+
+    NOTE = "<paragraph><content><p>------- AGGIORNAMENTO ({}) {}</p></content></paragraph>"
+
+    def test_note_anchor_is_not_a_change(self) -> None:
+        note = self.NOTE.format(11, "La Corte costituzionale, con sentenza 21 novembre-9 dicembre 2002, n. 524 "
+                                    "(in G.U. 1a s.s. 11/12/2002, n. 49) ha dichiarato l'illegittimita'.")
+        res, _ = _history(_xml(_art("Vale il comma 3.")), _xml(_art("Vale il comma 3. ((11))", extra=note)),
+                          _xml(_art("Vale il comma 3. (11)", extra=note)), vigenze=[None, "2002-12-12", "2003-05-01"])
+        self.assertEqual([c.commit_type for c in res.commits], ["initial", "metadata_only", "metadata_only"])
+        self.assertEqual([(s.source_label, s.match_method, s.event_date) for s in res.commits[1].sources],
+                         [("Corte cost. 524/2002", "editorial_note", "2002-12-11")])
+        self.assertEqual(res.commits[2].sources, [])  # la nota c'era gia
+
+    def test_only_real_note_anchors_are_removed(self) -> None:
+        notes = {"2": "", "11": "", "12": "", "30": ""}
+        for raw, want in {
+            "Si applica l'articolo 5. ((11))": "Si applica l'articolo 5.",
+            "somma da 42 a 173 euro. (2) (11) ((12))": "somma da 42 a 173 euro.",
+            "in sito. ((12)) I piani": "in sito. I piani",
+            "entro ((30)) giorni": "entro 30 giorni",
+            "ai sensi del comma ((2))": "ai sensi del comma 2",
+            "legge 5 maggio 2001, n. ((30))": "legge 5 maggio 2001, n. 30",
+            "Premessa. (1) Primo caso. (2) Secondo caso.": "Premessa. (1) Primo caso. (2) Secondo caso.",
+            "resta la nota senza testo ((99)) qui": "resta la nota senza testo 99 qui",
+        }.items():
+            got = clean_node_text(strip_note_anchors(raw, notes))
+            self.assertEqual(got, want)
+
+    def test_whole_act_repeal_with_lost_heading_is_a_repeal(self) -> None:
+        text = "PROVVEDIMENTO ABROGATO DAL D.L. {} 2008, N. {}"
+        old = _xml(_art("Testo."))
+        first, again = (_xml(_art(text.format(*x), heading="")) for x in (("25 GIUGNO", 112), ("22 DICEMBRE", 200)))
+        same = _xml(_art(text.format("22 DICEMBRE", 200) + ", CONVERTITO DALLA L. 18 FEBBRAIO 2009, N. 9", heading=""))
+        res, _ = _history(old, first, again, same, vigenze=[None, "2008-12-22", "2009-12-16", "2010-01-01"])
+        self.assertEqual([c.commit_type for c in res.commits], ["initial", "repeal", "repeal", "modification"])
+
+    def test_note_naming_a_later_act_does_not_credit_the_first(self) -> None:
+        note = self.NOTE.format(1, "Il Decreto 5 maggio 2010 (in G.U. 10/05/2010, n. 1), come modificato dal Decreto "
+                                   "20 febbraio 2011 (in G.U. 26/02/2011, n. 47), ha disposto che valga.")
+        res, _ = _history(_xml(_art("uno")), _xml(_art("due", extra=note)), vigenze=[None, "2011-02-27"])
+        self.assertEqual([s.source_label for s in res.commits[1].sources], ["Decreto 20/02/2011"])
 
     def test_source_cited_by_repeal_text(self) -> None:
         self.assertEqual(self._sources("COMMA ABROGATO DALLA L. 10 MAGGIO 2021, N. 77.", "2021-09-01"),

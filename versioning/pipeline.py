@@ -182,7 +182,7 @@ CREATE TABLE IF NOT EXISTS law_commit_sources (
   source_label TEXT NOT NULL,
   event_date TEXT,
   match_method TEXT NOT NULL CHECK (match_method IN
-    ('lifecycle_delta', 'lifecycle_date', 'textual_mod', 'repeal_text', 'vacatio_legis')),
+    ('lifecycle_delta', 'lifecycle_date', 'textual_mod', 'repeal_text', 'vacatio_legis', 'editorial_note')),
   confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('high', 'medium', 'low')),
   UNIQUE (commit_id, source_urn)
 );

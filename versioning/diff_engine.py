@@ -57,7 +57,7 @@ class CommitSourceRecord:
     source_codice: str | None
     source_label: str
     event_date: str | None
-    match_method: str  # "lifecycle_delta" | "lifecycle_date" | "textual_mod" | "repeal_text" | "vacatio_legis"
+    match_method: str  # "lifecycle_delta" | "lifecycle_date" | "textual_mod" | "repeal_text" | "vacatio_legis" | "editorial_note"
     act_key: tuple[str, str, str] | None = None
     confidence: str = "medium"  # "high" | "medium" | "low"
 
@@ -159,6 +159,16 @@ _REPEALING_ACT_RE = re.compile(
     r"\b(?:ABROGAT|SOPPRESS)[OAIE] D(?:AL|ALLA|ALL'|A)\s*[^,;()]{0,40}?(\d{1,2})°? (" + "|".join(_MONTHS)
     + r") (\d{4}), ?N\. ?(\d+)"
 )
+# Note di Normattiva: "La Corte costituzionale, con sentenza 21 novembre-9 dicembre 2002, n. 524 (in G.U. 1a s.s. 11/12/2002"
+_COURT_NOTE_RE = re.compile(
+    r"^\W*(?:\(?\d+\w?\)\s*)?La Corte Costituzionale,? con (?:la )?sentenza .{0,60}?(\d{4}),? ?n\. ?(\d+),?"
+    r"[^)]{0,20}?\(?(?:in )?G\. ?U\..{0,25}?(\d{1,2})/(\d{1,2})/(\d{4})",
+    re.IGNORECASE,
+)
+_DATED_ACT_RE = re.compile(r"(\d{1,2})°? (" + "|".join(_MONTHS) + r") (\d{4})(?:, ?n\. ?(\d+))?", re.IGNORECASE)
+_ACT_NOTE_RE = re.compile(r"^\W*(?:\(?\d+\w?\)\s*)?(?:Il|La|L') ?(D\.|L\.|R\.|DECRETO|LEGGE|REGIO)", re.IGNORECASE)
+_GU_DATE_RE = re.compile(r"G\. ?U\. ?(\d{1,2})/(\d{1,2})/(\d{4})", re.IGNORECASE)
+NOTE_MAX_DAYS = 30
 MAX_MID_TOKENS = 12000
 
 
@@ -314,6 +324,67 @@ def _repealing_acts(text: str) -> list[tuple[str, str]]:
     ]
 
 
+def _note_sources(
+    prev: ParsedVersion, curr: ParsedVersion, prev_d: date | None, curr_d: date | None
+) -> list[CommitSourceRecord]:
+    """Fonti scritte solo nelle note nuove di Normattiva: sentenze della Corte costituzionale, decreti, atti gia fra gli eventi.
+
+    Il riferimento "nota:..." e nostro, non un URN ufficiale: queste fonti non hanno un atto nei metadati.
+    """
+    if curr_d is None:
+        return []
+    out: dict[str, CommitSourceRecord] = {}
+    known = {canonical_text(n) for n in prev.notes}
+
+    def add(urn: str, label: str, day: date, act_key: tuple[str, str, str] | None = None) -> None:
+        out.setdefault(urn, CommitSourceRecord(
+            source_urn=urn, source_codice=None, source_label=label, event_date=day.isoformat(),
+            match_method="editorial_note", act_key=act_key, confidence="medium"))
+
+    def fits(day: date) -> bool:
+        return day <= curr_d and ((curr_d - day).days <= NOTE_MAX_DAYS or (prev_d is not None and day > prev_d))
+
+    for note in curr.notes:
+        if canonical_text(note) in known:
+            continue
+        court = _COURT_NOTE_RE.match(note)
+        if court:
+            gu = _parse_iso_date(f"{court[5]}-{int(court[4]):02d}-{int(court[3]):02d}")
+            if gu and fits(gu):
+                add(f"nota:corte_costituzionale:sentenza:{court[1]}:{court[2]}", f"Corte cost. {court[2]}/{court[1]}", gu)
+            continue
+        if not _ACT_NOTE_RE.match(note):
+            continue
+        # Solo la premessa: dopo "ha disposto" la nota cita altri atti
+        head = re.split(r"\bha (?:disposto|modificato|introdotto)\b", note, maxsplit=1)
+        # "Il D.L. X, come modificato dal D.L. Y, ha disposto": la novita e Y
+        head[0] = re.split(r"\bcome modificat[oa]\b", head[0])[-1]
+        acts = [(f"{y}-{_MONTHS.index(m.upper()) + 1:02d}-{int(d):02d}", n) for d, m, y, n in _DATED_ACT_RE.findall(head[0])]
+        if len(head) < 2 or not acts:
+            continue
+        gu_m = _GU_DATE_RE.search(head[0])
+        gu = _parse_iso_date(f"{gu_m[3]}-{int(gu_m[2]):02d}-{int(gu_m[1]):02d}") if gu_m else None
+        days = [x for x in (*(_parse_iso_date(a[0]) for a in acts), gu) if x]
+        if not days or not fits(max(days)):
+            continue
+        cited = {a for a in acts if a[1]}
+        for ev in curr.events:
+            ev_d = _parse_iso_date(ev.date)
+            if ev.act_key and ev_d and not ev.source_id.startswith("ro") and ev.act_key[1:] in cited:
+                add(ev.source_urn, ev.source_label or ev.source_urn, ev_d, ev.act_key)
+        # Decreto ministeriale senza numero: Normattiva non lo mette fra gli eventi
+        if not cited and len(acts) == 1 and gu and re.search(r"\bdecreto\b", head[0], re.IGNORECASE):
+            day = date.fromisoformat(acts[0][0])
+            add(f"nota:decreto:{acts[0][0]}:gu:{gu.isoformat()}", f"Decreto {day:%d/%m/%Y}", gu)
+    return list(out.values())
+
+
+def _repealed_again(old: str, new: str) -> bool:
+    """Un nodo gia abrogato che ora cita un altro atto: e una seconda abrogazione, non un testo nuovo."""
+    before, after = _repealing_acts(old), _repealing_acts(new)
+    return bool(before and after) and before[0] != after[0]
+
+
 def _resolve_commit_sources(
     prev_parsed: ParsedVersion,
     curr_parsed: ParsedVersion,
@@ -424,7 +495,7 @@ def _resolve_commit_sources(
                 confidence="high",
             )
 
-    return list(sources_by_urn.values())
+    return list(sources_by_urn.values()) or _note_sources(prev_parsed, curr_parsed, prev_d, curr_d)
 
 
 def _plural_it(count: int, singular: str, plural: str) -> str:
@@ -652,6 +723,15 @@ def _moved_diffs(
     return fallback
 
 
+def _heading_lost_to_repeal(
+    diff: NodeDiffRecord, curr: dict[str, tuple[ExtractedNode, str]], diffs: list[NodeDiffRecord]
+) -> bool:
+    """Articolo o titolo senza testo proprio che cambia solo rubrica perche i suoi commi sono stati abrogati."""
+    if diff.change_type != "modified" or diff.word_diff is not None or curr[diff.node_key][0].text:
+        return False
+    return any(d.change_type == "repealed" and d.node_key.startswith(diff.node_key + "__") for d in diffs)
+
+
 def build_act_history(
     codice: str,
     version_pairs: list[tuple[VersionIndexEntry, ParsedVersion]],
@@ -765,7 +845,9 @@ def build_act_history(
                     word_diff: list[list[str]] | None = hunks
                 else:
                     word_diff, w_add, w_del = None, 0, 0
-                repealed = is_repeal_text(node.text) and not is_repeal_text(prev_node.text)
+                repealed = is_repeal_text(node.text) and (
+                    not is_repeal_text(prev_node.text) or _repealed_again(prev_node.text, node.text)
+                )
                 diffs.append(
                     NodeDiffRecord(
                         node_key=key,
@@ -817,7 +899,10 @@ def build_act_history(
 
             if not diffs:
                 commit_type = "metadata_only"
-            elif repealed_count and all(d.change_type in ("repealed", "removed") for d in content_diffs):
+            elif repealed_count and all(
+                d.change_type in ("repealed", "removed") or _heading_lost_to_repeal(d, curr_map, content_diffs)
+                for d in content_diffs
+            ):
                 commit_type = "repeal"
             else:
                 commit_type = "modification"
@@ -831,7 +916,7 @@ def build_act_history(
                 repeal_texts=tuple(
                     curr_map[d.node_key][0].text for d in content_diffs if d.change_type == "repealed"
                 ),
-                only_repeals=all(d.change_type == "repealed" for d in content_diffs),
+                only_repeals=commit_type == "repeal",
             )
             summary = build_commit_summary(commit_type, len(parsed.nodes), diffs, sources)
             effective_date, date_precision = compute_effective_date(

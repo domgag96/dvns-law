@@ -44,6 +44,7 @@ from .extract_akn import (
 
 # Rimandi a nota in coda a un frammento, anche da soli (". (32)")
 _ANCHORS_RE = re.compile(r"(?:\s*\(\(?\s*\d{1,4}(?!\d)[a-zA-Z]?\s*\)?\)?|\s+\d{1,4}(?!\d))+[\s)]*$")
+_INNER_ANCHORS_RE = re.compile(r"(?<=[.;:])(?:\s*\(\(?\d{1,4}[a-zA-Z]?\)\)?|\s+\d{1,4}(?=\s+[A-Z]))+(?=[\s)]|$)")
 _KINDS = ("anchor", "aggiornamento", "nota_all_art", "lost")
 
 
@@ -89,6 +90,7 @@ def coverage_of(raw: bytes) -> dict[str, Any]:
     root = etree.fromstring(raw, etree.XMLParser(huge_tree=True))
     nodes = parse_akn_bytes(raw).nodes
     have = "\n".join(_canon(v) for n in nodes for v in (n.num, n.heading, n.text) if v)
+    have_plain: str | None = None
     total = 0
     chars: Counter[str] = Counter()
     found: list[tuple[str, str, str]] = []
@@ -131,6 +133,14 @@ def coverage_of(raw: bytes) -> dict[str, Any]:
         if _canon(before) in have:
             continue
         trimmed = _ANCHORS_RE.sub("", before)
+        # Rimandi in mezzo al brano ("in sito. ((12)) I piani"): si tolgono da entrambe le parti e si riconfronta
+        inner = _INNER_ANCHORS_RE.sub("", trimmed)
+        if inner != trimmed and _canon(trimmed) not in have:
+            if have_plain is None:
+                have_plain = "\n".join(_canon(_INNER_ANCHORS_RE.sub("", v)) for n in nodes for v in (n.num, n.heading, n.text) if v)
+            if _canon(inner) in have_plain:
+                chars["anchor"] += len(_canon(before)) - len(_canon(inner))
+                continue
         if _canon(trimmed) in have:
             put("anchor", before[len(trimmed):])
         else:

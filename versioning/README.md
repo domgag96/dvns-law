@@ -115,33 +115,33 @@ python3 -m versioning.export_studio --db /tmp/law_versioning_full.sqlite --as-of
 python3 -m unittest discover -s versioning/tests -v
 ```
 
-## Risultati reali sul blocco MVP (11 atti)
+## Risultati sull'intero archivio
 
-> Numeri calcolati prima delle correzioni dell'audit: vanno rigenerati.
+Dati al 23 dicembre 2026, database verificato con `--verify` e con il controllo di copertura del testo.
 
-Esecuzione completa con schema `law_current_nodes` e pulizia dei marcatori `((...))` (dettagli completi in `mvp_report.json` ed esempi estratti in `mvp_samples.json`):
+| | |
+| --- | ---: |
+| Atti | 205.125 |
+| Righe nell'indice di Normattiva | 702.288 |
+| Versioni uniche, una per commit | 351.421 |
+| Commit iniziali | 205.125 |
+| Commit di modifica al testo | 37.229 |
+| Commit di abrogazione | 90.042 |
+| Commit di soli metadati | 19.025 |
+| Nodi in tutte le versioni | 24.643.356 |
+| Nodi distinti salvati | 1.988.549 |
+| Diff di nodo | 1.055.690 |
+| Commit non iniziali con almeno una fonte | 96,1% |
+| Collegamenti agli atti modificanti | 172.149 |
+| Dimensione del DB SQLite | 4,2 GB |
+| Tempo con 6 worker | circa 23 minuti |
 
-- **Versioni indicizzate**: 2625 righe in indice -> **1903 versioni XML uniche** dopo deduplica per percorso e `sha256`.
-- **Commit generati**: **1903** totali (11 iniziali, 1791 di modifica al testo, 101 di soli metadati).
-- **Deduplica content-addressed**: **4.938.114** istanze di nodi attraverso tutte le versioni ridotte a **47.040** nodi unici in `law_nodes` (rapporto **104,98x**), con **27.115** nodi in `law_current_nodes`.
-- **Diff generati**: **40.730** diff di nodo, di cui **22.695** diff parola per parola.
-- **Collegamento agli atti modificanti**: **1506 / 1892** commit non iniziali collegati automaticamente ad almeno un atto modificante dai metadati XML (**79,6%**, con picchi del **93,8%-100%** sugli atti recenti 2023-2026).
-- **Indice inverso**: **1968** collegamenti totali su **1045** atti modificanti distinti, di cui **1006** (**96,3%**) risolti al rispettivo codice redazionale Normattiva.
-- **Dimensione DB SQLite e tempo**: **95,28 MB** (contro 1.195 MB con `law_version_nodes`, **-92%**) in **151,47 s** su 6 worker.
+- `--verify` ricostruisce tutte le 351.421 versioni dai diff, senza errori.
+- Il controllo di copertura segnala lo 0,0012% dei caratteri come possibile testo perso, in 10 atti. I casi guardati sono in gran parte falsi allarmi.
+- Senza fonte restano 3.872 modifiche al testo e 150 abrogazioni.
+- Errori noti: `088U5353` e abrogato ma risulta `modification`; in `89229X01` manca un "(2)" che fa parte del testo.
 
-| Codice | Atto | Righe indice | Versioni uniche | Commit mod. | Nodi totali | Nodi unici | Rapporto dedup | Word diff | Commit con fonte | Link inversi | Tempo (s) |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `030U1398` | Codice Penale | 408 | 402 | 388 | 340.730 | 2446 | 139,30x | 1437 | 78,1% | 386 | 69,16 |
-| `042U0262` | Codice Civile | 357 | 351 | 337 | 1.107.637 | 5118 | 216,42x | 1829 | 73,7% | 338 | 144,88 |
-| `088G0492` | Codice di Procedura Penale | 345 | 339 | 336 | 1.346.093 | 7367 | 182,72x | 2929 | 66,9% | 283 | 61,99 |
-| `092G0306` | Codice della Strada | 525 | 259 | 202 | 644.355 | 10.031 | 64,24x | 8234 | 82,2% | 257 | 50,91 |
-| `006G0171` | Codice dell'Ambiente | 469 | 228 | 219 | 969.810 | 9010 | 107,64x | 3952 | 89,4% | 288 | 102,82 |
-| `000G0304` | TUEL | 301 | 147 | 140 | 275.990 | 3078 | 89,67x | 1054 | 87,0% | 172 | 13,60 |
-| `23G00044` | Codice dei Contratti Pubblici 2023 | 49 | 21 | 19 | 51.608 | 3664 | 14,09x | 1784 | 100,0% | 22 | 7,57 |
-| `22G00211` | Legge di Bilancio 2023 | 65 | 62 | 61 | 85.808 | 1888 | 45,45x | 625 | 96,7% | 90 | 4,38 |
-| `23G00223` | Legge di Bilancio 2024 | 44 | 41 | 39 | 37.823 | 1190 | 31,78x | 337 | 100,0% | 58 | 2,02 |
-| `24G00229` | Legge di Bilancio 2025 | 37 | 33 | 31 | 47.927 | 1740 | 27,54x | 391 | 93,8% | 50 | 2,23 |
-| `25G00212` | Legge di Bilancio 2026 | 25 | 20 | 19 | 30.333 | 1638 | 18,52x | 123 | 94,7% | 24 | 1,56 |
+`mvp_report.json` e `mvp_samples.json` vengono dalla prima prova su 11 atti: sono esempi del formato, i loro numeri sono superati.
 
 ## Caricamento su Postgres/Supabase
 

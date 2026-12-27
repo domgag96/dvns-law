@@ -1086,18 +1086,26 @@ def analyze_point_6(con: sqlite3.Connection) -> dict[str, Any]:
 
 def analyze_point_7(con: sqlite3.Connection) -> list[dict[str, Any]]:
     cur = con.cursor()
+    # Per atto e data: l'id del commit cambia a ogni ricostruzione
     specs = [
-        ("Costituzione art. 117 (2001)", "047U0001", 160218, "art_117"),
-        ("Costituzione art. 9 (2022)", "047U0001", 160227, "art_9"),
-        ("Costituzione art. 33 (2023)", "047U0001", 160229, "art_33"),
-        ("Statuto dei lavoratori art. 18 (2012)", "070U0300", 224431, "art_18"),
+        ("Costituzione art. 117 (2001)", "047U0001", "2001-11-08", "art_117"),
+        ("Costituzione art. 9 (2022)", "047U0001", "2022-03-09", "art_9"),
+        ("Costituzione art. 33 (2023)", "047U0001", "2023-10-22", "art_33"),
+        ("Statuto dei lavoratori art. 18 (2012)", "070U0300", "2012-07-18", "art_18"),
     ]
     out = []
-    for label, act_codice, commit_id, art_prefix in specs:
-        c = cur.execute(
-            "SELECT id, act_codice, commit_type, vigenza_date, effective_date, summary FROM law_commits WHERE id = ?",
-            (commit_id,),
-        ).fetchone()
+    for label, act_codice, effective_date, art_prefix in specs:
+        commits = cur.execute(
+            """
+            SELECT id, effective_date, summary FROM law_commits
+            WHERE act_codice = ? AND effective_date = ? AND commit_type = 'modification'
+            """,
+            (act_codice, effective_date),
+        ).fetchall()
+        if len(commits) != 1:
+            raise ValueError(f"{label}: attesa 1 modifica al {effective_date}, trovate {len(commits)}")
+        c = commits[0]
+        commit_id = c["id"]
         a = cur.execute(
             "SELECT codice, titolo, urn, data_atto FROM law_acts WHERE codice = ?",
             (act_codice,),
@@ -1123,6 +1131,8 @@ def analyze_point_7(con: sqlite3.Connection) -> list[dict[str, Any]]:
             """,
             (commit_id, art_prefix, art_prefix + "__%"),
         ).fetchall()
+        if not diffs:
+            raise ValueError(f"{label}: nessuna modifica a {art_prefix} il {effective_date}")
 
         nodes_out = []
         for d in diffs:
@@ -1229,7 +1239,7 @@ def build_report(data: dict[str, Any], json_path: Path, showcase_path: Path | No
     lines.append(f"- Dove si perde tipo: {p1['origine_perdita_tipo']}")
     lines.append(f"- Conflitti tra tipo pieno e tipo_da_urn: {p1['mismatches_tipo_vs_urn_count']} (e {p1['mismatches_frbr_vs_urn_count']} tra URN e frbr_uri).")
     lines.append(f"- Atti rimasti senza tipo_da_urn: {p1['senza_tipo_da_urn_count']} (motivo: {p1['senza_tipo_da_urn_motivi']}; 11 atti 2026 senza metadati/URN e 012G0202).")
-    lines.append("- Confronto con l'ordine di grandezza atteso (vecchio archivio -> v8):")
+    lines.append("- Confronto con l'ordine di grandezza atteso (vecchio archivio -> attuale):")
     for row in p1["confronto_ordine_di_grandezza"]:
         lines.append(f"  * {row['tipo_da_urn']}: {row['trovato_v8']:,} (atteso ~{row['atteso_vecchio_archivio']:,}, delta {row['differenza']:+,})")
     lines.append("")

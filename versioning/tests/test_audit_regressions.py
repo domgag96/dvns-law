@@ -20,6 +20,7 @@ from versioning.diff_engine import (
     compute_word_diff,
     is_repeal_text,
 )
+from versioning.export_studio import analyze_point_7
 from versioning.extract_akn import (
     VersionIndexEntry,
     build_act_codice_lookup,
@@ -678,6 +679,36 @@ class PipelineAndVerifyTests(unittest.TestCase):
             conn.close()
             with self.assertRaises(RuntimeError):
                 init_sqlite(db)
+
+    def test_studio_examples_are_found_by_date_not_by_commit_id(self) -> None:
+        examples = [("047U0001", "2001-11-08", "art_117"), ("047U0001", "2022-03-09", "art_9"),
+                    ("047U0001", "2023-10-22", "art_33"), ("070U0300", "2012-07-18", "art_18")]
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "studio.sqlite"
+            init_sqlite(db)
+            conn = sqlite3.connect(db)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = OFF")
+            for codice in ("047U0001", "070U0300"):
+                conn.execute("INSERT INTO law_acts (codice, titolo) VALUES (?, ?)", (codice, codice))
+            for i, (codice, day, article) in enumerate(examples, start=7):  # id qualsiasi, come dopo una ricostruzione
+                conn.execute(
+                    "INSERT INTO law_commits (id, commit_hash, act_codice, version_id, commit_type, vigenza_date, "
+                    "effective_date, summary) VALUES (?, ?, ?, ?, 'modification', ?, ?, '')",
+                    (i, f"h{i}", codice, i, day, day))
+                conn.execute(
+                    "INSERT INTO law_node_diffs (commit_id, act_codice, node_key, eid, node_type, change_type, "
+                    "old_node_hash, new_node_hash) VALUES (?, ?, ?, ?, 'paragraph', 'modified', 'a', 'b')", (i, codice, f"{article}__para_1", article))
+            found = analyze_point_7(conn)
+            self.assertEqual([(e["act_codice"], e["effective_date"], len(e["nodi_diff"])) for e in found],
+                             [(codice, day, 1) for codice, day, _ in examples])
+            conn.execute("DELETE FROM law_node_diffs WHERE commit_id = 8")
+            with self.assertRaises(ValueError):  # un esempio vuoto ferma l'export
+                analyze_point_7(conn)
+            conn.execute("DELETE FROM law_commits WHERE id = 7")
+            with self.assertRaises(ValueError):
+                analyze_point_7(conn)
+            conn.close()
 
 
 if __name__ == "__main__":

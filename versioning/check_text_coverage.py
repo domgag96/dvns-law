@@ -43,7 +43,9 @@ from .extract_akn import (
 )
 
 # Rimandi a nota in coda a un frammento, anche da soli (". (32)")
-_ANCHORS_RE = re.compile(r"(?:\s*\(\(?\s*\d{1,4}(?!\d)[a-zA-Z]?\s*\)?\)?|\s+\d{1,4}(?!\d))+[\s)]*$")
+# Gruppi possessivi (++, *+) e ricerca solo in coda: con "(1) (2) (3) ..." la versione precedente non finiva mai
+_ANCHORS_RE = re.compile(r"(?:\s*+\(\(?\s*+\d{1,4}(?!\d)[a-zA-Z]?(?:\s*+\)){0,2}|\s++\d{1,4}(?!\d))++[\s)]*+$")
+_TAIL_CHARS = 1000
 _INNER_ANCHORS_RE = re.compile(r"(?<=[.;:])(?:\s*\(\(?\d{1,4}[a-zA-Z]?\)\)?|\s+\d{1,4}(?=\s+[A-Z]))+(?=[\s)]|$)")
 _KINDS = ("anchor", "aggiornamento", "nota_all_art", "lost")
 
@@ -132,7 +134,8 @@ def coverage_of(raw: bytes) -> dict[str, Any]:
         put(note_kind or "lost", flat[len(before):])
         if _canon(before) in have:
             continue
-        trimmed = _ANCHORS_RE.sub("", before)
+        cut = max(0, len(before) - _TAIL_CHARS)
+        trimmed = before[:cut] + _ANCHORS_RE.sub("", before[cut:])
         # Rimandi in mezzo al brano ("in sito. ((12)) I piani"): si tolgono da entrambe le parti e si riconfronta
         inner = _INNER_ANCHORS_RE.sub("", trimmed)
         if inner != trimmed and _canon(trimmed) not in have:

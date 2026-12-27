@@ -189,6 +189,7 @@ _NUMBER_EXPECTED_RE = re.compile(
     r"(?:\b(?:n|nn|nr|art|artt|lett|pag|all|tab)\.|\b(?:numer[oi]|articol[oi]|comm[ai]|punt[oi]|euro|lire|pari|a|al|alla|ad|di|del|della|e|o|per|in|da|dal|con|entro|oltre))$",
     re.IGNORECASE,
 )
+_LAW_NUMBER_END_RE = re.compile(r"\b[nN]\.\s*\d{1,4}[\s()]*$")
 _NBSP_RE = re.compile(r"[\u00a0\u2007\u202f\u200b]")
 
 
@@ -221,7 +222,12 @@ def _strip_trailing_note_anchor(text: str) -> str:
     word = m.group("word").strip("')]»").split("'")[-1]
     if not (sure_note or len(word) >= 5 or re.fullmatch(r"\d{4}", word)):
         return text
-    return text[: m.start("punct") + 1].rstrip()
+    end = m.start("punct") + 1
+    # "D.LGS. 13 DICEMBRE 1993, N. 546 (99)": dopo "N." il primo numero e quello della legge
+    law_number = re.match(r"\s*\d{1,4}(?!\d)", anchors)
+    if law_number and _NUMBER_EXPECTED_RE.search(text[:end]):
+        end += law_number.end()
+    return text[:end].rstrip()
 
 
 def strip_editorial_markers(value: str) -> str:
@@ -294,15 +300,20 @@ def _editorial_notes(elem: etree._Element) -> dict[str, str]:
     return {num: _clean_ws(body)[:_NOTE_HEAD_CHARS] for num, body in zip(parts[1::2], parts[2::2])}
 
 
-def strip_note_anchors(value: str, notes: dict[str, str], *, attachment: bool = False) -> str:
+def strip_note_anchors(
+    value: str, notes: dict[str, str], *, attachment: bool = False, file_notes: dict[str, str] | None = None
+) -> str:
     """Toglie i rimandi "((11))" e "(11)" alle note AGGIORNAMENTO dello stesso articolo.
 
     Il rimando si sposta o cambia numero a ogni nota nuova: lasciarlo nel testo crea modifiche che non esistono.
     Si toglie solo un numero che ha la sua nota in calce, a fine frase. "entro ((30)) giorni" resta testo.
+    In coda al nodo vale anche una nota che sta altrove nel file (file_notes): Normattiva a volte la mette
+    sotto un altro articolo o nell'allegato.
     """
-    if not notes or not value:
+    everywhere = {**(file_notes or {}), **notes}
+    if not everywhere or not value:
         return value
-    text = _MARKED_NUMBER_RE.sub(lambda m: f"\u27e6{m[1]}\u27e7" if m[1] in notes else m[0], value)
+    text = _MARKED_NUMBER_RE.sub(lambda m: f"\u27e6{m[1]}\u27e7" if m[1] in everywhere else m[0], value)
     # "(1) ... (2) ..." dentro il testo e un elenco, non una serie di rimandi
     listed = {int(x) for x in re.findall(r"(?:^|[.;:]\s*)\((\d{1,4})\)\s+[^\W\d_]", text)}
 
@@ -311,11 +322,11 @@ def strip_note_anchors(value: str, notes: dict[str, str], *, attachment: bool = 
         before = re.sub(r"[\s()]*$", "", text[: m.start()]) if text[: m.start()].rstrip().endswith("((") else text[: m.start()].rstrip()
         after = text[m.end():].lstrip(" \t\r\n\u00a0")
         at_end = not after.strip("() \n\t")
-        if not before or any(n not in notes for n in nums) or _NUMBER_EXPECTED_RE.search(before.rstrip("()")):
+        if not before or any(n not in (everywhere if at_end else notes) for n in nums) or _NUMBER_EXPECTED_RE.search(before.rstrip("()")):
             return m[0]
         closed = before.rstrip("()\"'\u00bb\u201d ")[-1:] in {".", ";", ":"}
         if at_end:
-            return "" if closed or not attachment else m[0]
+            return "" if closed or not attachment or _LAW_NUMBER_END_RE.search(before) else m[0]
         starts_sentence = after.lstrip("(\"'\u00ab\u201c ")[:1].isupper()
         in_list = any(n.isdigit() and {int(n) - 1, int(n) + 1} & listed for n in nums) and "\u27e6" not in m[0]
         return " " if closed and starts_sentence and not in_list else m[0]
@@ -596,6 +607,7 @@ def parse_akn_bytes(raw_bytes: bytes) -> ParsedVersion:
     editorial_notes_count = 0
     all_notes: list[str] = []
     has_notes = b"GGIORNAMENTO" in xml_data or b"ggiornamento" in xml_data
+    all_file_notes = _editorial_notes(act) if has_notes else {}
 
     def notes_of(elem: etree._Element) -> dict[str, str]:
         found = _editorial_notes(elem) if has_notes else {}
@@ -648,7 +660,7 @@ def parse_akn_bytes(raw_bytes: bytes) -> ParsedVersion:
             art_num = _num_text(art)
             art_heading = _heading_text(art)
             art_notes = notes_of(art)
-            art_text = strip_note_anchors(_own_text(art), art_notes)
+            art_text = strip_note_anchors(_own_text(art), art_notes, file_notes=all_file_notes)
             art_key = art_eid if art_eid else f"art_{_norm_token(art_num or str(art_idx))}"
             add_node(art_key, art_eid, "article", art_num, art_heading, art_text)
 
@@ -680,7 +692,11 @@ def parse_akn_bytes(raw_bytes: bytes) -> ParsedVersion:
                 if in_body_notes:
                     editorial_notes_count += 1
                     continue
-                add_node(p_key, p_eid, "paragraph", p_num, "", strip_note_anchors(p_text, art_notes))
+                p_law = strip_note_anchors(p_text, art_notes, file_notes=all_file_notes)
+                # Un paragrafo con il solo punto (". ((12))") non e un comma: ruberebbe la chiave a quello vero
+                if not p_num and p_text and not re.search(r"\w", p_law) and para.find(f".//{NS}point") is None:
+                    continue
+                add_node(p_key, p_eid, "paragraph", p_num, "", p_law)
 
                 pt_idx = 0
                 for pt in para.iter(NS + "point"):
@@ -691,7 +707,7 @@ def parse_akn_bytes(raw_bytes: bytes) -> ParsedVersion:
                     pt_num = _num_text(pt)
                     pt_text = _own_text(pt)
                     pt_key = pt_eid if pt_eid else f"{p_key}__pt_{_norm_token(pt_num or str(pt_idx))}"
-                    add_node(pt_key, pt_eid, "point", pt_num, "", strip_note_anchors(pt_text, art_notes))
+                    add_node(pt_key, pt_eid, "point", pt_num, "", strip_note_anchors(pt_text, art_notes, file_notes=all_file_notes))
 
             # Lettere figlie dirette dell'articolo (article > list > point, senza comma):
             # prima venivano perse perche escluse anche dal testo dell'articolo.
@@ -703,7 +719,8 @@ def parse_akn_bytes(raw_bytes: bytes) -> ParsedVersion:
                 pt_eid = (pt.get("eId") or "").strip()
                 pt_num = _num_text(pt)
                 pt_key = pt_eid if pt_eid else f"{art_key}__pt_{_norm_token(pt_num or str(loose_idx))}"
-                add_node(pt_key, pt_eid, "point", pt_num, "", _own_text(pt))
+                add_node(pt_key, pt_eid, "point", pt_num, "",
+                         strip_note_anchors(_own_text(pt), art_notes, file_notes=all_file_notes))
 
         # Atti senza <article> (es. vecchi regi decreti con testo diretto nel body)
         if art_idx == 0:
@@ -750,7 +767,7 @@ def parse_akn_bytes(raw_bytes: bytes) -> ParsedVersion:
             if not normative_parts:
                 continue
 
-            combined_text = strip_note_anchors("\n".join(normative_parts), notes_of(main_body), attachment=True)
+            combined_text = strip_note_anchors("\n".join(normative_parts), notes_of(main_body), attachment=True, file_notes=all_file_notes)
             first_part = normative_parts[0]
             m_num = ART_NUM_PREFIX_RE.match(first_part)
             num_label = m_num.group(1).strip() if m_num else doc_name

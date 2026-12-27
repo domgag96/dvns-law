@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -512,6 +513,35 @@ class RecheckTests(unittest.TestCase):
         }.items():
             got = clean_node_text(strip_note_anchors(raw, notes))
             self.assertEqual(got, want)
+
+    def test_law_number_before_an_anchor_is_kept(self) -> None:
+        for raw in ("DAL D.LGS. 13 DICEMBRE 1993, N. 546 (99)", "DAL D.LGS. 13 DICEMBRE 1993, N. 546 (99) ((26))"):
+            self.assertEqual(clean_node_text(raw), "DAL D.LGS. 13 DICEMBRE 1993, N. 546")
+        self.assertEqual(clean_node_text("Resta in vigore. 546 (99)"), "Resta in vigore.")
+
+    def test_note_elsewhere_in_the_file_counts_only_at_the_end(self) -> None:
+        note = "<article eId='art_9'><num>Art. 9.</num>" + self.NOTE.format(2, "La L. 1 ha disposto.") + "</article>"
+        for raw, want in {"DALLA L. 28 FEBBRAIO 2001, N. 26 ((2))": "DALLA L. 28 FEBBRAIO 2001, N. 26",
+                          "Primo periodo. ((2)) Secondo periodo.": "Primo periodo. 2 Secondo periodo.",
+                          "ai sensi del comma ((2))": "ai sensi del comma 2"}.items():
+            node = next(n for n in parse_akn_bytes(_xml(_art(raw) + note)).nodes if n.node_type == "paragraph")
+            self.assertEqual(node.text, want)
+
+    def test_lone_full_stop_does_not_take_the_place_of_the_real_paragraph(self) -> None:
+        def p(text: str) -> str:
+            return f'<paragraph eId="art_1__para_2"><content><p>{text}</p></content></paragraph>'
+
+        note = self.NOTE.format(5, "La L. 1 ha disposto.")
+        before = _xml(_art("Uno.", extra=p(". ((5))") + p("Comma vero.") + note))
+        res, _ = _history(before, _xml(_art("Uno.", extra=p("Comma vero."))), vigenze=[None, "2021-01-01"])
+        self.assertEqual(res.commits[1].commit_type, "metadata_only")
+        self.assertEqual(coverage_of(before)["chars"].get("lost", 0), 0)
+
+    def test_coverage_check_ends_on_long_series_of_numbers(self) -> None:
+        for piece in ("(1) ", "((1)) ", "12 ", "12,5 "):
+            started = time.monotonic()
+            coverage_of(_xml(_art("Tabella " + piece * 5000 + "fine")))
+            self.assertLess(time.monotonic() - started, 5)
 
     def test_whole_act_repeal_with_lost_heading_is_a_repeal(self) -> None:
         text = "PROVVEDIMENTO ABROGATO DAL D.L. {} 2008, N. {}"

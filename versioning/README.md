@@ -2,6 +2,8 @@
 
 Pipeline locale per costruire una cronologia di commit stile GitHub, diff parola per parola e indice inverso degli atti modificanti a partire dagli XML Akoma Ntoso 3.0 di Normattiva, pronta per il caricamento su Postgres/Supabase.
 
+Le leggi regionali hanno programmi e schema propri: vedi [`regioni/README.md`](regioni/README.md).
+
 ## Architettura
 
 La cartella contiene tre blocchi modulari:

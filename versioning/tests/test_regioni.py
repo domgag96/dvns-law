@@ -1,0 +1,209 @@
+"""Test degli archivi regionali. Il caricamento completo gira solo con psql e TEST_DATABASE_URL (un DB vuoto)."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import shutil
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from versioning.load_postgres import LoadError, query, pg_env
+from versioning.regioni import carica_postgres, unisci
+from versioning.regioni.archivio import Archivio
+from versioning.regioni.archivio_sardegna import articoli, articoli_pdf
+from versioning.regioni.archivio_testo_unico import accenti, basilicata, distesa, lazio
+from versioning.regioni.archivio_testo_unico import articoli as dividi
+from versioning.regioni.multivigenza import versioni
+from versioning.regioni.rinvii import subiti
+
+
+def archivio(percorso: Path, regione: str = "liguria") -> None:
+    """Due leggi: la seconda cambia l'art. 1, toglie il 2 e aggiunge il 2 bis; poi la prima viene abrogata."""
+    a = Archivio(str(percorso), regione)
+    u, v = (f"urn:nir:regione.{regione}:legge:{d}" for d in ("2001-02-03;4", "2002-05-06;7"))
+    a.indice([(u, True, 2001, 4, "2001-02-03", None), (v, True, 2002, 7, "2002-05-06", "2002-05-08")])
+    base = {"certa": 1, "leggi": set(), "nota": None, "fonte": "f", "tipo": None}
+    a.atto(u, "legge", "2001-02-03", "4", "Titolo\tcon \\ e a\ncapo", None, True, [
+        {**base, "data": "2001-02-03", "arts": {"1": "testo uno", "2": "due", "10": "dieci \N{EURO SIGN}"}},
+        {**base, "data": "2002-05-08", "arts": {"1": "testo nuovo", "2 bis": "bis", "10": "dieci \N{EURO SIGN}"}, "leggi": {v}},
+        {**base, "data": None, "certa": 0, "arts": {}, "tipo": "abrogazione"},
+    ], {(v, u, "sostituit", "nota")})
+    a.atto(v, "legge", "2002-05-06", "7", "Modifiche alla l.r. 4/2001", "2002-05-08", False, [
+        {**base, "data": "2002-05-06", "arts": {"1": "All'articolo 1 della legge regionale 3 febbraio 2001, n. 4 ..."}}], set())
+    with contextlib.redirect_stdout(io.StringIO()):
+        a.fine()
+    a.c.close()
+
+
+class LetturaTest(unittest.TestCase):
+    def test_note(self) -> None:
+        casi = {
+            "Comma sostituito dall'art. 4, comma 1, legge regionale 14 luglio 2025, n. 20, a decorrere dal 17 luglio 2025.":
+                [("sostituit", (True, 2025), 20, "2025-07-14")],
+            "Articolo abrogato dall'art. 3 della L.R. 12/98.": [("abrogat", (True, 1998), 12, None)],
+            "Lettera cos\u00ec sostituita dall'art. 2 della l.r. 5 maggio 2004, n. 9": [("sostituit", (True, 2004), 9, "2004-05-05")],
+            # Qui la legge e quella modificata, non quella che modifica
+            "Vedi la legge regionale 5 maggio 2004, n. 9.": [],
+            "La presente legge ha abrogato la l.r. 3/1990.": [],
+            # Il testo citato dopo "era cosi" non conta
+            "Comma soppresso. Il testo era cos\u00ec formulato: \"modificato dalla l.r. 3/1990\"": [],
+        }
+        for nota, atteso in casi.items():
+            self.assertEqual(subiti(nota), atteso, nota)
+
+    def test_multivigenza_reads_every_row(self) -> None:
+        riga = '<tr><td><a href="class/download_doc.php?id={0}&amp;x=1">0{0}-01-2020</a></td><td>testo {0}</td></tr>'
+        pagina = "<p>MULTIVIGENZA - ricostruzione</p><table>" + "".join(riga.format(i) for i in (1, 2, 3)) + '</table><div id="footer">'
+        self.assertEqual([x[1:] for x in versioni(pagina)], [(f"0{i}-01-2020", f"testo {i}") for i in (1, 2, 3)])
+
+    def test_sardinian_notes_are_not_law_text(self) -> None:
+        arts, note = articoli(
+            '<aknBody><article id="a"><num>Art. 3 bis</num><heading>Oggetto</heading><paragraph><num>1.</num><content><aknP>Testo'
+            ' di legge<authorialNote marker="(1)"><aknP>Comma sostituito.</aknP></authorialNote>.</aknP></content></paragraph></article>'
+            '<article id="b"><num>Art. 4</num><paragraph><content><aknP>Altro</aknP></content></paragraph></article></aknBody>')
+        self.assertEqual(dict(arts), {"3 bis": "Oggetto\n1. Testo di legge.", "4": "Altro"})
+        self.assertEqual(note, [("3 bis", "Comma sostituito.")])
+
+
+    def test_state_laws_are_not_regional(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            a = Archivio(f"{d}/x.db", "sardegna")
+            self.addCleanup(a.c.close)
+            a.indice([("urn:nir:regione.sardegna:legge:1990-08-07;30", True, 1990, 30, "1990-08-07", None)])
+            for nota, atteso in {
+                "Comma modificato dalla legge 7 agosto 1990, n. 241": "urn:nir:stato:legge:1990-08-07;241",
+                "Comma modificato dalla legge costituzionale 31 gennaio 2001, n. 2": "urn:nir:stato:legge.costituzionale:2001-01-31;2",
+                "Comma modificato dalla legge n. 30 del 1990": "urn:nir:regione.sardegna:legge:1990-08-07;30",
+                "Comma modificato dalla legge regionale statutaria 20 marzo 2018, n. 1": "urn:nir:regione.sardegna:legge:2018-03-20;1",
+            }.items():
+                [(_, (legge, anno), numero, data)] = subiti(nota)
+                self.assertEqual(a.urn(legge, anno, numero, data), atteso, nota)
+        self.assertEqual(subiti("Comma abrogato dal decreto-legge 138/2011"), [])
+
+    @unittest.skipUnless(shutil.which("pdftohtml"), "serve poppler")
+    def test_sardinian_pdf(self) -> None:
+        righe = [("F2", "L.R. 9 giugno 1989, n. 37 (1).", 60), ("F1", "(1) Pubblicata nel B.U. 17 giugno 1989.", 50),
+                 ("F2", "Art. 1", 50), ("F1", "1. Testo in vigore (2) come da lettera (9).", 40),
+                 ("F1", "(2) Comma sostituito dalla L.R. 9 febbraio 1994, n. 4.", 40),
+                 ("F2", "Art. 2", 60), ("F1", "Altro testo.", 40)]
+        y, comandi = 800, []
+        for font, testo, salto in righe:
+            t = testo.replace("(", "\\(").replace(")", "\\)")
+            comandi.append(f"BT /{font} 12 Tf 60 {y} Td ({t}) Tj ET")
+            y -= salto
+        flusso = "\n".join(comandi)
+        font = "<</Type/Font/Subtype/Type1/BaseFont/Helvetica{}>>"
+        oggetti = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+                   "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 850]/Contents 4 0 R/Resources<</Font<</F1 5 0 R/F2 6 0 R>>>>>>",
+                   f"<</Length {len(flusso)}>>stream\n{flusso}\nendstream", font.format(""), font.format("-Bold")]
+        pdf = "%PDF-1.4\n" + "".join(f"{i} 0 obj{o}endobj\n" for i, o in enumerate(oggetti, 1)) + "trailer<</Root 1 0 R/Size 7>>\n%%EOF"
+        with tempfile.NamedTemporaryFile("w", suffix=".pdf", encoding="latin1") as f:
+            f.write(pdf)
+            f.flush()
+            arts, note = articoli_pdf(f.name)
+        self.assertEqual(dict(arts), {"1": "1. Testo in vigore come da lettera (9).", "2": "Altro testo."})
+        self.assertEqual(note, [("1", "Comma sostituito dalla L.R. 9 febbraio 1994, n. 4.")])
+
+    def test_law_reference_forms(self) -> None:
+        for forma in ("L.R. n. 32 del 5 novembre 2014", "L.R. n. 32 del 05.11.2014", "L.R. 5/11/14, n. 32", "L.R. 32 del 5 novembre 2014"):
+            self.assertEqual(subiti(distesa(f"Articolo sostituito dall'art. 3 della {forma}")),
+                             [("sostituit", (True, 2014), 32, "2014-11-05")], forma)
+
+    def test_lazio_page(self) -> None:
+        p = lazio(
+            "<div id='dati_legge'><strong>Data BUR</strong> : 20/11/2003</div><h4 id='titolo_contenuto'>Consulta (1)</h4>"
+            "<div id='contenuto_legge'><p>L.R. 03 Novembre 2003, n. 36</p><p>Consulta (1)</p><p>Art. 1</p><p>1. Primo comma.</p>"
+            "<p>Art. 2</p><p>1. Testo in vigore (2) secondo l'articolo 1 (9).</p><p>Note:</p><p>(1) Pubblicata sul BUR</p>"
+            "<p>(2) Comma modificato dall'articolo 77 della legge regionale 17 febbraio 2005, n. 9</p></page>")
+        assert p is not None
+        # Il rimando (2) si toglie perche esiste la nota, (9) resta perche fa parte del testo
+        self.assertEqual(p["arts"], {"1": "1. Primo comma.", "2": "1. Testo in vigore secondo l'articolo 1 (9)."})
+        self.assertEqual((p["pubbl"], p["abr"]), ("2003-11-20", None))
+        self.assertEqual([a for a, x in p["note"] if "modificato" in x], ["2"])
+
+    def test_index_and_annex(self) -> None:
+        indice = ["Art. 1 (Oggetto)", "Art. 2 (Fondi)", "Art. 3 (Entrata in vigore)"]
+        corpo = ["Art. 1", "(Oggetto)", "1. Primo.", "Art. 2", "1. Secondo.", "Art. 3", "1. Terzo."]
+        statuto = ["Art. 1", "Sede.", "Art. 2", "Organi.", "Art. 3", "Durata."]
+        testa, arts = dividi(["Titolo", *indice, *corpo, *statuto])
+        self.assertEqual(testa, ["Titolo", *indice])
+        self.assertEqual(list(arts), ["1", "2", "3", "allegato 1 art. 1", "allegato 1 art. 2", "allegato 1 art. 3"])
+        self.assertEqual(arts["1"], ["(Oggetto)", "1. Primo."])
+        self.assertEqual(sorted(reversed(arts), key=unisci.ordine), list(arts))
+        # Un articolo citato tra virgolette resta nel testo di quello che lo cita
+        self.assertEqual(list(dividi(["Art. 1", "1. E' sostituito:", "\u201cArt. 2", "Nuovo.\u201d", "Art. 2", "1. Fine."])[1]), ["1", "2"])
+
+    def test_dos_accents(self) -> None:
+        self.assertEqual(accenti("attivit\u2026 di ricerca, nonch\u0160 altro; omissis\u2026"), "attivit\u00e0 di ricerca, nonch\u00e9 altro; omissis\u2026")
+        self.assertEqual(accenti("citt\u00e0 e attivit\u2026 varie, comma\u2026"), "citt\u00e0 e attivit\u00e0 varie, comma\u2026")
+
+    def test_basilicata_page(self) -> None:
+        p = basilicata(
+            '<span id="MainContent_LblLegge"><p>Legge Regionale 7 agosto 1986, n. 13</p><p>CONSORZI INDUSTRIALI</p>'
+            "<p>Bollettino Ufficiale n. 33 del 13 agosto 1986</p><p>TESTO AGGIORNATO E COORDINATO CON: L.R. 21 novembre 1991, n. 26"
+            "; L.R. DI ABROGAZIONE TOTALE 29 luglio 1994, n. 32</p><p>__________</p><p>Art. 1</p><p>1. Testo.</p></span><footer>")
+        assert p is not None
+        self.assertEqual((p["titolo"], p["pubbl"], p["arts"]), ("CONSORZI INDUSTRIALI", "1986-08-13", {"1": "1. Testo."}))
+        self.assertEqual(p["abr"], "Legge abrogata dalla L.R. 29 luglio 1994, n. 32")
+        self.assertEqual(len(p["note"]), 2)
+
+
+class ArchivioUnitoTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        archivio(self.dir / "liguria.db")
+        self.db = self.dir / "regioni.sqlite"
+        self.conn = sqlite3.connect(self.db)
+        self.addCleanup(self.conn.close)
+        self.conn.executescript(unisci.SCHEMA)
+        unisci.aggiungi(self.conn, "liguria", self.dir / "liguria.db")
+        self.conn.commit()
+
+    def test_changes_and_order(self) -> None:
+        righe = self.conn.execute("select n, article, change_type from texts where urn like '%;4' order by n, position").fetchall()
+        self.assertEqual(righe, [(0, "1", "initial"), (0, "2", "initial"), (0, "10", "initial"),
+                                 (1, "1", "modified"), (1, "2", "removed"), (1, "2 bis", "added"),
+                                 (2, "1", "removed"), (2, "2 bis", "removed"), (2, "10", "removed")])
+        self.assertEqual(unisci.verifica(self.conn), [])
+
+    def test_verification_sees_missing_text(self) -> None:
+        self.conn.execute("delete from texts where n = 0 and article = '10'")
+        self.assertTrue(unisci.verifica(self.conn))
+
+    def test_dates(self) -> None:
+        self.assertEqual([unisci.giorno(x) for x in ("20240229", "2024-02-30", "1999", None)], ["2024-02-29", None, None, None])
+
+    def test_article_order(self) -> None:
+        nomi = ["allegato", "10", "2 bis", "2", "1", "2 ter", "testo"]
+        self.assertEqual(sorted(nomi, key=unisci.ordine), ["testo", "1", "2", "2 bis", "2 ter", "10", "allegato"])
+
+    def test_check_rejects_bad_dates(self) -> None:
+        self.assertEqual(carica_postgres.controlla(self.conn)["acts"], 2)
+        self.conn.execute("update acts set act_date = '2001-02-30'")
+        with self.assertRaises(LoadError):
+            carica_postgres.controlla(self.conn)
+
+    @unittest.skipUnless(shutil.which("psql") and os.environ.get("TEST_DATABASE_URL"), "serve un Postgres di prova")
+    def test_full_load(self) -> None:
+        url = os.environ["TEST_DATABASE_URL"]
+        esito = carica_postgres.carica(self.db, url, migrazione=True)
+        self.assertTrue(esito["passed"], esito)
+        with self.assertRaises(LoadError):  # non sovrascrive da solo
+            carica_postgres.carica(self.db, url)
+        self.assertTrue(carica_postgres.carica(self.db, url, migrazione=True, sostituisci=True)["passed"])
+        urn = "urn:nir:regione.liguria:legge:2001-02-03;4"
+        for n, atteso in ((0, "1,2,10"), (1, "1,2 bis,10"), (2, "")):
+            righe = query(pg_env(url), f"set role anon; select article from law_regional.text_at('{urn}', {n})")
+            self.assertEqual(",".join(r[0] for r in righe), atteso)
+        with self.assertRaises(LoadError):  # il pubblico legge e basta
+            query(pg_env(url), "set role anon; delete from law_regional.acts")
+
+
+if __name__ == "__main__":
+    unittest.main()

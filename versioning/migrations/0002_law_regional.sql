@@ -60,7 +60,7 @@ create table if not exists law_regional.links (
   event_date date,
   action text,
   version_n integer,
-  origin text not null check (origin in ('version', 'note', 'modifying_act_note')),
+  origin text not null check (origin in ('version', 'note', 'modifying_act_note', 'modifying_act_text')),
   doubtful boolean not null default false        -- la fonte indica una legge piu vecchia di quella modificata
 );
 

@@ -27,7 +27,8 @@ create table links(id integer primary key, region text, source_urn text, target_
 create table notes(id integer primary key, urn text, article text, action text, source_urn text, effective_date text,
   previous_text text, note text);
 """
-ORIGINE = {"versione": "version", "nota": "note", "nota della legge che modifica": "modifying_act_note"}
+ORIGINE = {"versione": "version", "nota": "note", "nota della legge che modifica": "modifying_act_note",
+           "testo della legge che modifica": "modifying_act_text"}
 SUFFISSI = {s: i for i, s in enumerate(
     "bis ter quater quinquies sexies septies octies novies decies undecies duodecies terdecies quaterdecies".split(), 1)}
 

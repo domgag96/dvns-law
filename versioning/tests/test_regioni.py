@@ -9,16 +9,19 @@ import shutil
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 from versioning.load_postgres import LoadError, query, pg_env
 from versioning.regioni import carica_postgres, unisci
 from versioning.regioni.archivio import Archivio
+from versioning.regioni.archivio_campania import documento, modifiche, testata
 from versioning.regioni.archivio_sardegna import articoli, articoli_pdf
 from versioning.regioni.archivio_testo_unico import accenti, basilicata, distesa, lazio
 from versioning.regioni.archivio_testo_unico import articoli as dividi
 from versioning.regioni.multivigenza import versioni
 from versioning.regioni.rinvii import subiti
+from versioning.regioni.scarica_calabria import in_orario, regole
 
 
 def archivio(percorso: Path, regione: str = "liguria") -> None:
@@ -150,6 +153,65 @@ class LetturaTest(unittest.TestCase):
         self.assertEqual((p["titolo"], p["pubbl"], p["arts"]), ("CONSORZI INDUSTRIALI", "1986-08-13", {"1": "1. Testo."}))
         self.assertEqual(p["abr"], "Legge abrogata dalla L.R. 29 luglio 1994, n. 32")
         self.assertEqual(len(p["note"]), 2)
+
+
+class CampaniaTest(unittest.TestCase):
+    def test_what_a_law_repeals(self) -> None:
+        """Quante leggi risultano abrogate per intero."""
+        casi = {
+            "Le leggi regionali n. 7 del 5 agosto 1972 e n. 10 dell'11 marzo 1974 sono abrogate": 2,
+            "Sono abrogate le leggi regionali 11 novembre 1977, n. 61, 27 ottobre 1978, n. 48 e 3 dicembre 1980, n. 74": 3,
+            "Sono abrogati l'articolo 20 della legge regionale 11 agosto 2005, n. 15 e la legge regionale 2 maggio 1991, n. 6": 1,
+            "Sono abrogate: a) legge regionale 20 marzo 1982, n. 14: articoli 1, 2; b) legge regionale 2 maggio 1991, n. 6": 1,
+            "Sono abrogate le norme contenute nelle leggi regionali 26 gennaio 1972, n. 1; 7 marzo 1973, n. 9": 0,
+            "La variazione disposta dalla legge regionale 11 dicembre 1980, n. 77, \u00e8 abrogata": 0,
+            "\u00c8 abrogata la legge regionale 8 febbraio 1993, n. 9 salvo quanto previsto dall'articolo 3": 0,
+            "La legge regionale 27 luglio 2012, n. 24, \u00e8 cos\u00ec modificata: a) i commi 3 e 4 dell'articolo 1 sono abrogati": 0,
+            "Sono abrogate: a) legge regionale 30 luglio 1977, n. 40, modificata dalle leggi regionali 4 maggio 1979, n. 20, "
+            "28 agosto 1981, n. 62 e 28 marzo 1985, n. 21; b) legge regionale 19 novembre 1977, n. 62": 2,
+            "La legge regionale 5/2012 \u00e8 abrogata, con esclusione degli articoli 9 e 10": 0,
+            "La legge regionale 19 agosto 1974, n. 41, modificata con legge regionale 21 aprile 1980, n. 22, \u00e8 abrogata": 1,
+            "La legge regionale 7 gennaio 1983, n. 10 e tutte le altre disposizioni incompatibili con l'articolo 3, sono abrogate": 1,
+        }
+        for testo, attese in casi.items():
+            self.assertEqual(sum(m[4] for m in modifiche("", {"1": testo})), attese, testo)
+
+    def test_right_law_is_modified(self) -> None:
+        casi = {
+            "L'articolo 5 della legge regionale 31 agosto 1973, n. 16, come modificato dall'articolo 4 della legge "
+            "regionale 4 maggio 1979, n. 24, \u00e8 sostituito dal seguente:": [16],
+            "Alla legge regionale 23 ottobre 2007, n. 11 (Dignit\u00e0 sociale. Attuazione della legge 8 novembre 2000, "
+            "n. 328) sono aggiunte le parole \u201cdella legge regionale 1 aprile 1990, n. 5\u201d": [11],
+        }
+        for testo, attese in casi.items():
+            self.assertEqual([m[2] for m in modifiche("", {"1": testo})], attese, testo)
+
+    def test_header_beats_site_list(self) -> None:
+        h = "n. 64 del 28 Ottobre 2019 Legge regionale 26 ottobre 2019, n. 17. \u201cModifiche alla legge regionale 1 aprile 1990, n. 5\u201d"
+        self.assertEqual(testata(h), ("2019-10-26", 17))
+        for h, atteso in {
+            "n. 11 del 14 Febbraio 2011 LEGGE REGIONALE N. 3 DEL 11 FEBBRAIO 2011 \u201dINTEGRAZIONE ALLA LEGGE REGIONALE 24 NOVEMBRE 2001, N. 14": ("2011-02-11", 3),
+            "LEGGE REGIONE N. 23 DEL 14 DICEMBRE 2011 MODIFICHE ALLA LEGGE REGIONALE 15 MARZO 2011, N. 4": ("2011-12-14", 23),
+            "REGOLAMENTO 3 luglio 2012, n. 6 Attuazione della legge regionale 19 gennaio 2007, n. 1": ("2012-07-03", 6),
+        }.items():
+            self.assertEqual(testata(h), atteso, h)
+        self.assertEqual(testata("IL CONSIGLIO REGIONALE ha approvato"), (None, None))
+
+    def test_annex_is_not_an_article(self) -> None:
+        testo = "\n".join(["LEGGE REGIONALE N. 9 DEL 24/02/1986", "la seguente legge:", "Articolo : 1", "Primo.", "Articolo : 2",
+                           "Secondo.", "E' fatto obbligo a chiunque spetti, di osservarla e di farla osservare come legge della",
+                           "Regione Campania.", "Tabella delle spese " + "voce importo " * 40])
+        _, articoli_letti, _ = documento(testo)
+        self.assertEqual(list(articoli_letti), ["1", "2", "allegato 1"])
+        self.assertNotIn("importo", articoli_letti["2"])
+
+
+class CalabriaTest(unittest.TestCase):
+    def test_site_hours(self) -> None:
+        ora = lambda h, m: datetime(2026, 12, 29, h, m, tzinfo=timezone.utc)  # noqa: E731
+        self.assertEqual([in_orario(ora(*x)) for x in ((5, 59), (6, 0), (8, 43), (8, 45), (20, 0))],
+                         [False, True, True, False, False])
+        self.assertEqual(regole("Request-rate: 1/30  # ogni 5 secondi\r\nVisit-time: 0600-0845  # note\r\n"), (30.0, "0600", "0845"))
 
 
 class ArchivioUnitoTest(unittest.TestCase):

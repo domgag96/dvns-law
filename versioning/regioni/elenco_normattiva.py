@@ -14,6 +14,7 @@ U = "https://www.normattiva.it/mfr/ricerca/avanzata/1"
 TOT = {
     2: ("basilicata", 2318),
     8: ("lazio", 2533),
+    4: ("calabria", 1952),
 }  # numero della Regione nel motore di Normattiva, nome, leggi attese il 28/12/2026
 
 

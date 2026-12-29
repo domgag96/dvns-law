@@ -4,6 +4,7 @@
   "sardegna": {"nome": "Sardegna", "sito": "https://leggiregionali.regione.sardegna.it/", "licenza": null, "condizioni": "Nessuna richiesta di autorizzazione. Le note legali del portale regionale chiedono di citare la fonte ed escludono l'uso a scopo di profitto.", "scaricato_il": "2026-12-28"},
   "basilicata": {"nome": "Basilicata", "sito": "https://atticonsiglio.consiglio.basilicata.it/ad_elenco_leggi", "licenza": null, "condizioni": "Nessuna condizione d'uso trovata sul sito.", "scaricato_il": "2026-12-28"},
   "lazio": {"nome": "Lazio", "sito": "https://www.consiglio.regione.lazio.it/?vw=leggiregionali", "licenza": null, "condizioni": "Il sito indica Creative Commons BY-NC-SA 2.0 per le immagini e nessuna condizione per i testi delle leggi.", "scaricato_il": "2026-12-28"},
+  "campania": {"nome": "Campania", "sito": "https://www.cr.campania.it/leggi-progetti/leggi-regolamenti", "licenza": "CC BY 4.0", "condizioni": "Riuso libero citando la fonte e, dove possibile, l'indirizzo della pagina originale.", "scaricato_il": "2026-12-29"},
   "toscana": {"nome": "Toscana", "sito": "https://raccoltanormativa.consiglio.regione.toscana.it/", "licenza": "CC BY 3.0", "condizioni": "Riuso libero citando la fonte.", "scaricato_il": "2026-12-28"},
   "piemonte": {"nome": "Piemonte", "sito": "https://arianna.cr.piemonte.it/", "licenza": "CC BY-NC-SA", "condizioni": "Riuso non commerciale, citando la fonte e con la stessa licenza.", "scaricato_il": "2026-12-28"}
 }

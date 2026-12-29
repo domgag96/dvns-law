@@ -1,4 +1,5 @@
-"""Toscana: albero degli atti, poi per ognuno scheda Multivigenza, testo attuale (Akoma Ntoso) e versioni in PDF."""
+"""Toscana: per ogni atto scheda Multivigenza, testo attuale (Akoma Ntoso) e versioni in PDF.
+Uso: python scarica_toscana.py CARTELLA [anno_da anno_a]   Riprende da dove si e' fermato."""
 
 import hashlib
 import html
@@ -8,74 +9,58 @@ import re
 import sys
 import time
 
-from versioning.regioni.multivigenza import versioni
+from versioning.regioni.multivigenza import link, versioni
 from versioning.regioni.rete import Sito
 
 B = "https://raccoltanormativa.consiglio.regione.toscana.it/"
 idd = lambda h: hashlib.sha256(h.encode()).hexdigest()[:12]
 
 
-def main(cart):
-    s = Sito(cart)
-    jar = cart + "/cookie"
-    ck = ("-c", jar, "-b", jar)
-    f = cart + "/atti.json"
-    s.get("home.html", B, extra=ck)
-    if os.path.exists(f):
-        atti = json.load(open(f))
-    else:
-        atti = {}
-        persi = []
+# solo i PDF delle versioni: i tre link del testo attuale hanno 'id='
+def link_pdf(t):
+    return {h for h in link(t) if "?id=" not in h}
 
-        def nodo(i, nome):
-            t = (
-                s.get(f"albero/{nome}.xml", B + "ajaxtree/ajaxtree.php" + (f"?id={i}" if i else ""), extra=ck) or b""
-            ).decode("utf8", "replace")
-            if "<block" not in t:
-                persi.append(nome)
-            return re.findall(r'<item id="([^"]*)"[^>]*type="(\w+)"[^>]*>\s*<a([^>]*)>(.*?)</a>', t, re.S)
 
-        for giro in range(6):  # i nodi persi si richiedono: quelli gia' presi sono su disco
-            del persi[:]
-            atti.clear()
-            pila = [(x, [x[3]]) for x in nodo(None, "radice")]
-            visti = set()
-            n = 0
-            while pila:
-                (i, tp, at, tx), via = pila.pop()
-                if i in visti:
-                    continue
-                visti.add(i)
-                m = re.search(r'urndoc=([^&"]+)', at)
-                if m:
-                    ti = re.search(r'title="([^"]*)"', at)
-                    atti[html.unescape(m.group(1))] = {"via": via, "titolo": html.unescape(ti.group(1)) if ti else tx}
-                    continue
-                n += 1
-                print("nodo", n, via[-1][:60], len(atti), flush=True) if n % 10 == 1 else 0
-                for x in nodo(i, re.sub(r"[^\w-]", "_", i)):
-                    pila.append((x, via + [html.unescape(x[3])]))
-            print("giro", giro, len(atti), "persi", len(persi), flush=True)
-            if not persi:
-                break
-            s.err = 0
-            time.sleep(20)
-        print("atti", len(atti), "nodi persi", persi, flush=True)
-        if len(atti) < 3000:
-            raise SystemExit("elenco troppo corto, mi fermo")
-        json.dump(atti, open(f, "w"), ensure_ascii=False, indent=0)
+def main(cart, da, a_):
+    s = Sito(cart, 2)
+    s.get("home.html", B)
+    qui = os.path.dirname(os.path.abspath(__file__))
+    atti = json.load(open(os.path.join(qui, "elenco_toscana.json"), encoding="utf8"))
+    anno = lambda u: int(re.search(r":(\d{4})-", u).group(1))
+    atti = {u: x for u, x in atti.items() if da <= anno(u) <= a_}
+    nv = no = 0
+    persi = []
     t0 = time.time()
     for n, u in enumerate(sorted(atti)):
         k = re.sub(r"[^\w.-]+", "_", u.split("regione.toscana:")[-1])
         t = (s.get(f"atti/{k}.html", B + f"articolo?urndoc={u}&pr=allegati,1") or b"").decode("utf8", "replace")
         m = re.search(r"class/download_doc\.php\?id=[0-9a-f-]+&(?:amp;)?ext=akm", t)
-        if m:
-            s.get(f"akn/{k}.xml", B + html.unescape(m.group(0)))
-        for h, _, _ in versioni(t):
-            s.get(f"pdf/{k}__{idd(h)}.pdf", B + h)
+        if not t:
+            persi.append(u)
+        elif not m or not s.get(f"akn/{k}.xml", B + html.unescape(m.group(0))):
+            persi.append(u + " testo attuale")
+        V = dict.fromkeys(h for h, _, _ in versioni(t))
+        persi += [u + " non letta " + h for h in link_pdf(t) - set(V)]
+        for h in V:
+            nv += 1
+            if not s.get(f"pdf/{k}__{idd(h)}.pdf", B + h):
+                persi.append(u + " " + h)
+        o = re.search(
+            r'class/download_doc\.php\?file_path=(originali/[\w.-]+\.pdf)&(?:amp;)?[^"]*', t
+        )  # testo storico: la legge com'era all'inizio
+        if o:
+            no += 1
+            if not s.get(o.group(1), B + html.unescape(o.group(0))):
+                persi.append(u + " " + o.group(1))
         if n % 50 == 0:
             print(n, len(atti), int(time.time() - t0), "s", flush=True)
-    print("FINE", flush=True)
+    json.dump(
+        {"atti": len(atti), "versioni": nv, "originali": no, "persi": persi},
+        open(os.path.join(cart, f"riepilogo_{da}_{a_}.json"), "w"),
+        indent=1,
+    )
+    print("FINE atti", len(atti), "versioni", nv, "originali", no, "persi", len(persi), flush=True)
 
 
-main(sys.argv[1])
+if __name__ == "__main__":
+    main(sys.argv[1], *((int(x) for x in sys.argv[2:4]) if len(sys.argv) > 3 else (1900, 2100)))

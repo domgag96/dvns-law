@@ -95,7 +95,7 @@ class Archivio:
                     "insert into diff values(?,?,?,?,?,?)", [(u, n, x, z, pr.get(x), ar.get(x)) for x, z in ch]
                 )
                 k["passaggi senza differenze"] += not ch
-                nu = v["leggi"] - visti - {u}
+                nu = v["leggi"] - (set() if v.get("ripeti") else visti) - {u}
                 k["passaggi con fonte"] += bool(nu)
                 k["passaggi"] += 1
                 if not nu:

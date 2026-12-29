@@ -15,11 +15,16 @@ from pathlib import Path
 from versioning.load_postgres import LoadError, query, pg_env
 from versioning.regioni import carica_postgres, unisci
 from versioning.regioni.archivio import Archivio
+from versioning.regioni.archivio_calabria import coordinate, fine_legge, letta, riportati
+from versioning.regioni.archivio_calabria import testata as testata_calabria
 from versioning.regioni.archivio_campania import documento, modifiche, testata
+from versioning.regioni.archivio_piemonte import pagina
 from versioning.regioni.archivio_sardegna import articoli, articoli_pdf
 from versioning.regioni.archivio_testo_unico import accenti, basilicata, distesa, lazio
 from versioning.regioni.archivio_testo_unico import articoli as dividi
+from versioning.regioni.archivio_toscana import giorno as giorno_toscana
 from versioning.regioni.multivigenza import versioni
+from versioning.regioni.pdfart import senza_capo
 from versioning.regioni.rinvii import subiti
 from versioning.regioni.scarica_calabria import in_orario, regole
 
@@ -212,6 +217,50 @@ class CalabriaTest(unittest.TestCase):
         self.assertEqual([in_orario(ora(*x)) for x in ((5, 59), (6, 0), (8, 43), (8, 45), (20, 0))],
                          [False, True, True, False, False])
         self.assertEqual(regole("Request-rate: 1/30  # ogni 5 secondi\r\nVisit-time: 0600-0845  # note\r\n"), (30.0, "0600", "0845"))
+
+    def test_header(self) -> None:
+        h = ("Legge regionale 7 luglio 2021, n. 18 Titolo della legge. (BURC n. 55 del 7 luglio 2021) (Testo coordinato con le modifiche "
+             "di cui alle seguenti leggi regionali: 28 dicembre 2021, n. 44; 1\u00b0 aprile 2026, n. 11) Art. 1")
+        p = testata_calabria(h)
+        self.assertEqual((p["data"], p["num"], p["titolo"], p["pubbl"]), ("2021-07-07", 18, "Titolo della legge", "2021-07-07"))
+        self.assertEqual([x[2:] for x in coordinate(p["avv"])], [(44, "2021-12-28"), (11, "2026-04-01")])
+
+    def test_notes(self) -> None:
+        for nota, azione in {
+            "L\u2019art. 2, comma 1, della l.r. 6 maggio 2022, n. 14, sopprime le parole \u201curgenti\u201d.": "soppress",
+            "L\u2019art. 1, comma 1, l.r. 6 maggio 2022, n. 14, dopo la parola \u201cculturale\u201d inserisce le seguenti: \u201cx\u201d.": "inserit",
+            "Articolo abrogato dall\u2019art. 1, comma 1, della l.r. 6 maggio 2022, n. 14.": "abrogat",
+        }.items():
+            self.assertEqual(letta(nota), [(azione, (True, 2022), 14, "2022-05-06")], nota)
+
+    def test_quoted_articles_and_annexes(self) -> None:
+        self.assertEqual(riportati(["\u201cArt. 6", "testo", "Art. 7", "fine\u201d.", "Art. 4"])[2][0], "\x03")
+        self.assertEqual(riportati(["\u201cArt. 6", "fine\u201d.", "Art. 4"])[2], "Art. 4")
+        righe = ["Art. 2", "(Entrata in vigore)", "1. La legge entra in vigore il giorno dopo la pubblicazione.", "Tabella A", "voce", "importo"]
+        self.assertEqual(fine_legge(righe), 3)
+
+
+class ToscanaPiemonteTest(unittest.TestCase):
+    def test_impossible_dates(self) -> None:
+        self.assertEqual([giorno_toscana(x, "1974-05-27") for x in ("--", ".197-46-05", "1974-02-30", "1974-05-01", "1974-06-05")],
+                         [None, None, None, None, "1974-06-05"])
+
+    def test_chapter_heading_is_not_article_text(self) -> None:
+        self.assertEqual(senza_capo(["", "1. Testo finito.", "CAPO II", "Norme finali"]), ["", "1. Testo finito."])
+        for righe in (["", "Programma 01 \u201cIndustria\u201d,", "Titolo 2 \u201cSpese in conto capitale\u201d del bilancio di previsione 2020."],
+                      ["", "si applicano le disposizioni di cui al", "capo II del presente titolo."]):
+            self.assertEqual(senza_capo(righe), righe)
+
+    def test_piedmont_page(self) -> None:
+        """Vale il numero scritto, non quello nascosto nella pagina; gli allegati stanno dopo la firma."""
+        html = ('Torna indietro Legge regionale n. 1 <div id="articolato"><a id="art1" name="art1"></a><div class="articolo">Art. 1. Uno</div>'
+                '<a id="art1" name="art1"></a><div class="articolo">Art. 2 bis. Due</div><div class="formulafinale">Data</div>'
+                '<div class="annessi"><a id="allegatoa" name="allegatoa"></a><div class="annesso"><p>Tabella</p></div></div><p>Note:</p>')
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "legge.html"
+            f.write_text(html, encoding="utf-8")
+            articoli_letti = pagina(str(f))[0]
+        self.assertEqual(articoli_letti, {"1": "Art. 1. Uno", "2bis": "Art. 2 bis. Due", "allegato a": "Tabella"})
 
 
 class ArchivioUnitoTest(unittest.TestCase):

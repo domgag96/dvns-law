@@ -1,5 +1,6 @@
-"""Archivio locale della Toscana. Uso: python toscana.py CARTELLA_DATI elenco_atti.json archivio.db   (non scarica nulla; serve pdftotext)"""
+"""Archivio locale della Toscana. Uso: python3 -m versioning.regioni.archivio_toscana CARTELLA_DATI elenco_atti.json archivio.db   (non scarica nulla; serve pdftotext)"""
 
+import datetime
 import hashlib
 import json
 import os
@@ -19,6 +20,14 @@ B = "https://raccoltanormativa.consiglio.regione.toscana.it/"
 idd = lambda h: hashlib.sha256(h.encode()).hexdigest()[:12]
 sp = lambda x: re.sub(r"\s+", " ", x or "").strip()
 loc = lambda e: e.tag.rsplit("}", 1)[-1] if isinstance(e.tag, str) else ""
+
+
+def giorno(x, dal="1970-01-01"):
+    """la data solo se esiste davvero e non viene prima della legge: il sito a volte scrive '--' o '.197-46-05'"""
+    try:
+        return x if re.fullmatch(r"\d{4}-\d\d-\d\d", x or "") and datetime.date.fromisoformat(x) and x >= dal else None
+    except ValueError:
+        return None
 
 
 def testo(e):
@@ -50,6 +59,10 @@ MM = "|".join(MESI)
 
 def aggiusta(n):
     """refusi ricorrenti nelle note toscane: "con R. 2 aprile", "conl.r.", "sostituito l.r.", "brogata con", "9luglio", "2004. n. 5" """
+    n = re.sub(r"\b(?:reg(?:olamento)?\.?)\s*(?:\(int(?:erno|\.)?\)|interno)(?=\s+\d)", "Regolamento", n, flags=re.I)
+    n = re.sub(r"\bd\.?p[.,]g\.?r\.", "d.p.g.r.", n, flags=re.I)
+    n = re.sub(r"\bfebraio\b", "febbraio", n, flags=re.I)
+    n = re.sub(r"(\d{4}),?\s+n,\s*(?=\d)", r"\1, n. ", n)
     n = re.sub(r"\bl[.:]\s?r\.{1,2}(?=\s)", "l.r.", n, flags=re.I)
     n = re.sub(r"^(\W*)brogat", r"\1Abrogat", sp(n))
     n = re.sub(r"\bcon(?=l\.? ?r)", "con ", n, flags=re.I)
@@ -68,7 +81,9 @@ def aggiusta(n):
 
 def rinvii(n):
     """(azione, e' legge, anno, numero, data) di chi ha cambiato questo testo"""
-    n = aggiusta(n)
+    n = re.sub(
+        r"(\bn\.\s*\d+(?:/R)?)\s*\([^()]*\)", r"\1", aggiusta(n)
+    )  # il titolo tra parentesi puo' citare altre leggi
     out = [(az, L, a, num, d) for az, (L, a), num, d in subiti(n)]
     for m in DP.finditer(n):
         q = [z for z in AZ.finditer(n[: m.start()])]
@@ -91,7 +106,12 @@ def akn(f):
     T = lambda n: [e for e in r.iter() if loc(e) == n]
     for a in T("article"):
         nu = [x for x in a if loc(x) == "num"]
-        c = b = chiave(testo(nu[0]) if nu else "")
+        he = [x for x in a if loc(x) == "heading"]
+        z = testo(nu[0]) if nu else ""
+        # articolo senza numero proprio: il numero sta nella rubrica ("Art. 1 - Finalita'")
+        if not sp(z) and he and re.match(r"\s*art(?:\.|icolo)\s*(?:\d|unico)", testo(he[0]), re.I):
+            z = re.split(r"\s[-–]\s", testo(he[0]))[0]
+        c = b = "unico" if re.search(r"\bunic[oa]\b", z, re.I) else chiave(z)
         i = 2
         while c in A:
             c = f"{b}#{i}"
@@ -118,7 +138,7 @@ def pdf(f):
     except Exception:
         return None
     m = re.fullmatch(r"(\d\d)/(\d\d)/(\d{4})", g or "")
-    return (f"{m[3]}-{m[2]}-{m[1]}" if m else None, a, n)
+    return (giorno(f"{m[3]}-{m[2]}-{m[1]}") if m else None, a, n)
 
 
 def uno(x):
@@ -130,6 +150,9 @@ def uno(x):
         at = akn(f"{C}/akn/{k}.xml")
     except (OSError, ET.ParseError):
         at = None
+    if at:
+        at["scritta"] = at["pubbl"]
+        at["pubbl"] = giorno(at["pubbl"], re.search(r":(\d{4}-\d\d-\d\d);", u)[1])
     o = re.search(r"file_path=(originali/[\w.-]+\.pdf)", t)
     V = []
     vis = set()
@@ -138,7 +161,25 @@ def uno(x):
             continue
         vis.add(h)
         V.append((e, f"{k}__{idd(h)}.pdf", pdf(f"{C}/pdf/{k}__{idd(h)}.pdf")))
-    return u, bool(t), at, (o[1], pdf(f"{C}/{o[1]}")) if o else None, V
+    o = o and o[1]
+    if not o and os.path.exists(f"{C}/storico/{k}.pdf"):
+        o = f"storico/{k}.pdf"
+    if at and not at["arts"] and not at["corpo"] and not at["tolto"] and (z := pdf(f"{C}/attuale/{k}.pdf")):
+        at["arts"] = z[1]
+        at["dal pdf"] = bool(z[1])
+    # testo vuoto e nota "Legge abrogata con ...": e' abrogata anche se il file non lo segna
+    if (
+        at
+        and not at["tolto"]
+        and not at["arts"]
+        and not at["corpo"]
+        and any(
+            re.match(r"\W*(?:(?:legge|regolamento)(?:\s+(?:regionale|interno))?\s+)?abrogat[ao]\s+(?:con|da)", n, re.I)
+            for n in at["note"]
+        )
+    ):
+        at["tolto"] = at["da nota"] = True
+    return u, bool(t), at, (o, pdf(f"{C}/{o}")) if o else None, V
 
 
 def main(C, elenco, db):
@@ -171,12 +212,18 @@ def main(C, elenco, db):
         ]
     )
     strani = []
-    for u, ce, at, ori, V in R:
+
+    def fai(u, ce, at, ori, V):
         m = P(u)
         k["pagine mancanti"] += not ce
+        k["data di pubblicazione illeggibile"] += bool(at and at["scritta"] and not at["pubbl"])
+        at and at["scritta"] and not at["pubbl"] and strani.append((u, "data di pubblicazione", at["scritta"]))
         k["testo attuale mancante"] += at is None
+        k["abrogati solo secondo la nota"] += bool(at and at.get("da nota"))
+        k["testo attuale preso dal PDF"] += bool(at and at.get("dal pdf"))
         k["versioni elencate"] += len(V)
         k["originali elencati"] += bool(ori)
+        k["  di cui dal Testo Storico della scheda"] += bool(ori and ori[0].startswith("storico/"))
         at = at or dict(pubbl=None, titolo=None, arts={}, note=[], tolto=False, corpo="")
         dn = at["pubbl"] or m[2]
         Q = []
@@ -201,7 +248,7 @@ def main(C, elenco, db):
         for e, f, p in V:
             if p is None:
                 k["pdf mancanti o illeggibili"] += 1
-                strani.append((u, f))
+                strani.append((u, f, "pdf vuoto o illeggibile"))
                 continue
             g, A, n = p
             y = re.search(r"(\d+)/(\d{4})", e)
@@ -215,7 +262,14 @@ def main(C, elenco, db):
                     k["prima versione senza articoli nel PDF"] += 1
                 else:
                     prima = dict(
-                        data=dn if not L else g if g and g > dn else None,
+                        data=(
+                            dn
+                            if not L
+                            else max(
+                                (a.pubblicata(q) or "" for q in L if (a.pubblicata(q) or "9") <= (g or "9")), default=""
+                            )
+                            or None
+                        ),
                         certa=int(not L),
                         arts=A,
                         leggi=L,
@@ -254,7 +308,7 @@ def main(C, elenco, db):
         p = ori[1] if ori else None
         if ori and p is None:
             k["originali mancanti o illeggibili"] += 1
-            strani.append((u, ori[0]))
+            strani.append((u, ori[0], "pdf vuoto o illeggibile"))
         elif ori and not p[1]:
             k["originali senza articoli"] += 1
             strani.append((u, ori[0], "0 articoli"))
@@ -322,6 +376,7 @@ def main(C, elenco, db):
                     nota=ab[0] if ab else None,
                     fonte="testo attuale",
                     tipo="abrogazione",
+                    ripeti=True,
                 )
             )
         elif at["arts"]:
@@ -376,10 +431,34 @@ def main(C, elenco, db):
             )
         if not Q:
             Q.append(dict(data=dn, certa=1, arts={}, leggi=set(), nota=None, fonte=None, tipo="testo non disponibile"))
+        lim = None  # una data non certa che supera quella di una versione successiva non vale: e' la data del sito
+        for x in reversed(Q):
+            if x["data"] and lim and x["data"] > lim and not x["certa"]:
+                x["data"] = None
+                k["date del sito scartate"] += 1
+            elif x["data"]:
+                lim = min(lim or x["data"], x["data"])
+        for x in Q[1:]:  # ne' vale una data non certa che viene prima del testo iniziale
+            if x["data"] and Q[0]["data"] and x["data"] < Q[0]["data"] and not x["certa"]:
+                x["data"] = None
+                k["date prima del testo iniziale scartate"] += 1
+        if not at["pubbl"]:  # senza Bollettino vale la data della legge, ma non e' certa
+            for x in Q:
+                if x["data"] == m[2]:
+                    x["certa"] = 0
         a.atto(u, m[1], m[2], m[4], at["titolo"] or sp(E[u]["titolo"]) or None, at["pubbl"], at["tolto"], Q, link)
+
+    err = []
+    for x in R:
+        try:
+            fai(*x)
+        except Exception as e:
+            err.append(x[0])
+            print("ERRORE", x[0], type(e).__name__, e, "riga", e.__traceback__.tb_next.tb_lineno)
+    print("atti non riusciti", len(err))
     a.fine()
     print("casi da guardare", len(strani))
-    [print("  ", x) for x in strani[:15]]
+    [print("  ", x) for x in strani]
 
 
 if __name__ == "__main__":

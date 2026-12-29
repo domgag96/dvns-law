@@ -2,12 +2,12 @@
 
 DVNS Law studia i testi delle leggi italiane: cerca gli errori che contengono e ricostruisce come sono cambiati nel tempo.
 
-Il progetto è nato come **analisi degli errori nei testi di legge**. Da quel lavoro è nata una seconda parte: **la storia delle leggi dello Stato, versione per versione**, dal 1861 a oggi. Per ogni modifica si vede che cosa è cambiato e quando. Se la fonte lo indica, si vede anche quale legge l'ha decisa.
+Il progetto è nato come **analisi degli errori nei testi di legge**. Da quel lavoro è nata una seconda parte: **la storia delle leggi, versione per versione**: quelle dello Stato dal 1861 a oggi e quelle di otto Regioni. Per ogni modifica si vede che cosa è cambiato e quando. Se la fonte lo indica, si vede anche quale legge l'ha decisa.
 
 | | Che cosa fa | Numeri principali | Stato |
 |---|---|---|---|
 | **1. Gli errori nelle leggi** | Cerca rinvii a norme che non esistono più, date e atti sbagliati, parole ripetute, e prova ogni errore in Lean 4 | 4.681 teoremi verificati | Codice e risultati in questo repository |
-| **2. La storia delle leggi** | Ricostruisce ogni versione di ogni atto e confronta le versioni parola per parola | 205.125 atti, 351.421 versioni | Studio completato. Codice qui a gennaio 2027 |
+| **2. La storia delle leggi** | Ricostruisce ogni versione di ogni atto e confronta le versioni parola per parola | Stato: 205.125 atti, 351.421 versioni. Otto Regioni: 20.728 atti, 33.066 versioni | Stato completato, Regioni in corso. Codice qui a gennaio 2027 |
 
 [![Lean 4.36.0](https://img.shields.io/badge/Lean-4.36.0-blue)](lean-toolchain)
 [![Codice: AGPL-3.0](https://img.shields.io/badge/codice-AGPL--3.0-green)](LICENSE)
@@ -53,7 +53,7 @@ Per dire che un rinvio è rotto bisogna sapere quando la norma citata è cambiat
 | Diff | Le parole aggiunte e quelle tolte |
 | Autore della modifica | La legge che ha deciso il cambiamento, quando la fonte la indica |
 
-### I numeri
+### I numeri dello Stato
 
 Dati al 23 dicembre 2026.
 
@@ -66,6 +66,24 @@ Dati al 23 dicembre 2026.
 | Collegamenti tra una modifica e la legge che l'ha decisa | 165.618 |
 
 Il Codice penale è del 1930, ma il testo di oggi è il risultato di 346 modifiche. Il Codice civile ne ha avute 300, il Codice della strada 173. Contiamo solo le versioni in cui cambia almeno una parola o un numero.
+
+### Le leggi regionali
+
+Dati al 29 dicembre 2026, dai siti ufficiali delle Regioni.
+
+| Regione | Atti | Versioni | Collegamenti tra leggi | Testi passati |
+|---|---:|---:|---:|---|
+| Umbria | 2.294 | 4.651 | 2.618 | sì |
+| Liguria | 2.198 | 2.744 | 3.249 | sì |
+| Sardegna | 2.631 | 2.691 | 2.937 | solo per poche leggi |
+| Basilicata | 2.318 | 2.318 | 2.482 | no |
+| Lazio | 2.533 | 2.533 | 3.721 | no |
+| Campania | 1.856 | 1.856 | 1.712 | no |
+| Toscana | 4.377 | 9.671 | 5.691 | sì |
+| Piemonte | 2.521 | 6.602 | 3.990 | sì |
+| **Totale** | **20.728** | **33.066** | **26.400** | |
+
+Un collegamento è una coppia di leggi: una ha modificato o abrogato l'altra. Dove il sito non pubblica i testi passati c'è una sola versione per legge, con i collegamenti che la fonte indica. La Calabria è in lavorazione.
 
 ### Un esempio
 
@@ -80,7 +98,7 @@ L'articolo 9 della Costituzione, in vigore in questa forma dal 9 marzo 2022, mod
 
 ### Come è costruita
 
-1. **Raccolta.** Partiamo dai testi pubblici di Normattiva, in formato Akoma Ntoso (XML).
+1. **Raccolta.** Per lo Stato partiamo dai testi pubblici di Normattiva, in formato Akoma Ntoso (XML). Per le Regioni partiamo dai loro siti ufficiali, ognuno con il suo formato.
 2. **Scomposizione.** Ogni versione è divisa in articoli, commi e lettere. Le note della fonte sono separate dal testo di legge.
 3. **Confronto.** Le versioni sono in ordine di data. Ogni parte è confrontata con la versione precedente, parola per parola.
 4. **Collegamento.** Ogni modifica è collegata alla legge che l'ha decisa, quando la fonte la indica. Si può leggere anche al contrario: da una legge a tutti gli atti che ha modificato.
@@ -88,7 +106,7 @@ L'articolo 9 della Costituzione, in vigore in questa forma dal 9 marzo 2022, mod
 
 ### Come sono organizzati i dati
 
-I dati stanno in un database con sette tabelle:
+I dati dello Stato stanno in un database con sette tabelle. Le Regioni hanno uno schema separato.
 
 | Tabella | Contenuto |
 |---|---|
@@ -102,14 +120,16 @@ I dati stanno in un database con sette tabelle:
 
 ### Limiti di questa parte
 
-- Ci sono solo gli atti dello Stato pubblicati su Normattiva. Le leggi regionali sono nell'analisi degli errori, ma non qui.
+- Per lo Stato ci sono solo gli atti pubblicati su Normattiva.
+- Le Regioni sono otto. Restano fuori quelle il cui sito chiede un'autorizzazione, non ammette la raccolta automatica o non era raggiungibile.
+- 1.829 atti regionali su 20.728 non hanno il testo: il sito lo omette, lo dà solo in allegato oppure l'atto è abrogato.
 - La legge che ha deciso una modifica è indicata solo quando la fonte la riporta.
 - Tra le modifiche contate può restare qualche riorganizzazione del testo fatta dalla fonte.
 - Il totale degli atti è diverso da quello dell'analisi degli errori, perché i due lavori usano raccolte e date diverse.
 
 ### Che cosa arriva a gennaio 2027
 
-Il codice che ricostruisce le versioni, le confronta e controlla il risultato, con i test e lo schema del database, sarà pubblicato in questo repository nella cartella `versioning/`. Fino ad allora i risultati si possono vedere [sul sito](https://dovevannoinostrisoldi.com/dvns-law/normativa).
+Il codice che ricostruisce le versioni, le confronta e controlla il risultato, con i test e lo schema del database, sarà pubblicato in questo repository nella cartella `versioning/`. Fino ad allora i risultati dello Stato si possono vedere [sul sito](https://dovevannoinostrisoldi.com/dvns-law/normativa).
 
 ## Contenuto
 
@@ -276,4 +296,4 @@ Serve [elan](https://github.com/leanprover/elan). La versione di Lean è fissata
 
 DVNS Law is an experiment by Dove Vanno I Nostri Soldi, inspired by [Lexifina's work on US law](https://github.com/lexifina/lean-us-law). It models Italian state and regional law in Lean 4 and looks for logical and formal faults, mostly cross-references to repealed provisions. As of 8 December 2026, it has analysed 245,190 acts (96.9% of all Italian law since 1861, 95.4% of law in force), 1,647 published faults (770 in state law in force, 302 in repealed state law, 575 in regional law), each backed by a Lean theorem checked by the kernel and by the official text. We estimate between about 9,000 and 32,900 subsections in force contain such a fault (central estimate 17,400, extrapolated from a sample). Version 2 checked all 116,748 state subsections behind that estimate and certified a fault in 3,002 of them (3,034 Lean theorems: repealed cross-references, wrong dates, references to articles or acts that do not exist, repeated words), none already among the 1,647. This is a lower bound; details are in [contributi/v2/REPORT.md](contributi/v2/REPORT.md). The project page and full report are on [dovevannoinostrisoldi.com/studi/dvns-law](https://dovevannoinostrisoldi.com/studi/dvns-law). Results are in [risultati/](risultati/). Build with `lake build`.
 
-The project now has a second part: the full amendment history of Italian state law. As of 23 December 2026 it covers 205,125 acts since 1861 and 351,421 versions, compared word by word, with 165,618 links between changes and the laws that made them. The results are on [dovevannoinostrisoldi.com/dvns-law/normativa](https://dovevannoinostrisoldi.com/dvns-law/normativa). The code will be published in this repository in January 2027.
+The project now has a second part: the full amendment history of Italian state law. As of 23 December 2026 it covers 205,125 acts since 1861 and 351,421 versions, compared word by word, with 165,618 links between changes and the laws that made them. It also covers eight Regions, with 20,728 acts and 33,066 versions as of 29 December 2026; past texts are included only where the regional website publishes them. The results for state law are on [dovevannoinostrisoldi.com/dvns-law/normativa](https://dovevannoinostrisoldi.com/dvns-law/normativa). The code will be published in this repository in January 2027.

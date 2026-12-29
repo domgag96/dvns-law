@@ -18,8 +18,8 @@ from versioning.normattiva_api import ActRef, ApiError, Blocked, Client, unpack
 from versioning.pipeline import init_sqlite, write_act_payload
 from versioning.tests.test_versioning import SAMPLE_XML_V1, SAMPLE_XML_V2
 
-LAW = ActRef("24G00229", "2024-12-31", "LEGGE", "2024-12-30", "2025-02-28T10:00:00")
-DECREE = ActRef("25G00030", "2025-02-28", "DECRETO-LEGGE", "2025-02-28", "2025-02-28T10:00:00")
+LAW = ActRef("24G00229", "2024-12-31", "LEGGE", "2024-12-30", "2025-02-28")
+DECREE = ActRef("25G00030", "2025-02-28", "DECRETO-LEGGE", "2025-02-28", "2025-02-28")
 DECREE_XML = SAMPLE_XML_V1.replace(b"/legge/stato/2024-12-30/207", b"/DECRETO-LEGGE/stato/2025-02-28/19")
 NOW = datetime(2025, 3, 2, 6, tzinfo=timezone.utc)
 
@@ -112,8 +112,10 @@ class ChooseTest(unittest.TestCase):
         start = date(2025, 2, 1)
         index = {LAW.key: LAW.codice}
         self.assertEqual(ag.choose([LAW, DECREE], index, {}, start), [LAW, DECREE])
-        self.assertEqual(ag.choose([LAW], index, {LAW.key: LAW.modified}, start), [])
-        self.assertEqual(ag.choose([LAW], index, {LAW.key: "2025-02-27"}, start), [LAW])
+        self.assertEqual(ag.choose([LAW], index, {LAW.key: (LAW.modified, "2025-03-01")}, start), [])
+        # modificato nel giorno stesso del giro: si ricontrolla
+        self.assertEqual(ag.choose([LAW], index, {LAW.key: (LAW.modified, "2025-02-28")}, start), [LAW])
+        self.assertEqual(ag.choose([LAW], index, {LAW.key: ("2025-02-27", "2025-03-01")}, start), [LAW])
         self.assertEqual(ag.choose([LAW], index, {}, date(2025, 3, 1)), [])
         # un atto che manca si scarica anche se la fonte non indica quando l'ha modificato
         self.assertEqual(ag.choose([ActRef("X", "1990-01-01")], index, {}, start), [ActRef("X", "1990-01-01")])
@@ -189,7 +191,7 @@ class DatabaseTest(unittest.TestCase):
 
         report, client = self.run_update(files)  # gia elaborati: non si riscarica nulla
         self.assertEqual((report["window_from"], client.exported), ("2025-01-31", []))
-        newer = ActRef(LAW.codice, LAW.gu_date, LAW.tipo, LAW.data, "2025-03-02T01:00:00")
+        newer = ActRef(LAW.codice, LAW.gu_date, LAW.tipo, LAW.data, "2025-03-02")
         report, _ = self.run_update(files, refs=[newer])
         self.assertEqual(report["conteggi"], {"unchanged": 1})
 
@@ -200,7 +202,7 @@ class DatabaseTest(unittest.TestCase):
         report, _ = self.run_update(good, refs=[LAW, DECREE])
         self.assertEqual((report["status"], report["conteggi"]), ("ok", {"changed": 1, "added": 1}))
 
-        newer = ActRef(LAW.codice, LAW.gu_date, LAW.tipo, LAW.data, "2025-03-02T01:00:00")
+        newer = ActRef(LAW.codice, LAW.gu_date, LAW.tipo, LAW.data, "2025-03-02")
         wrong = (LAW_V1[0], SAMPLE_XML_V2[: len(SAMPLE_XML_V2) // 2])
         for data, reason in ((make_zip(LAW_V0), "mancano versioni"), (make_zip(LAW_V0, wrong), "")):
             report, _ = self.run_update({LAW.codice: data}, refs=[newer])

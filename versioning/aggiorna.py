@@ -115,27 +115,29 @@ def load_known(env: dict[str, str], codici: list[str]) -> dict[str, Known]:
     return out
 
 
-def load_state(env: dict[str, str]) -> tuple[date | None, dict[tuple[str, str], str], list[ActRef]]:
-    """Ultimo giro riuscito, ultima modifica gia elaborata per atto, atti rimandati."""
+def load_state(env: dict[str, str]) -> tuple[date | None, dict[tuple[str, str], tuple[str, str]], list[ActRef]]:
+    """Ultimo giro riuscito, (modifica elaborata, giorno del giro) per atto, atti rimandati."""
     last = query(env, f"select coalesce(max(started_at)::date::text, '') from {SCHEMA}.law_sync_runs "
                       f"where source = '{SOURCE}' and status in ('ok', 'partial')")
     rows = _json_rows(env, "select distinct on (a.codice, a.gu_date) json_build_array(a.codice, a.gu_date, "
-                           f"a.outcome, a.source_modified, a.source_ref) from {SCHEMA}.law_sync_acts a "
+                           f"a.outcome, a.source_modified, a.source_ref, r.started_at::date) from {SCHEMA}.law_sync_acts a "
                            f"join {SCHEMA}.law_sync_runs r on r.id = a.run_id where r.source = '{SOURCE}' "
                            "order by a.codice, a.gu_date, a.run_id desc")
-    done = {(c, gu): modified for c, gu, outcome, modified, _ in rows if outcome != "held"}
-    held = [ActRef(**ref) for _, _, outcome, _, ref in rows if outcome == "held"]
+    done = {(c, gu): (modified, day) for c, gu, outcome, modified, _, day in rows if outcome != "held"}
+    held = [ActRef(**ref) for _, _, outcome, _, ref, _ in rows if outcome == "held"]
     return date.fromisoformat(last[0][0]) if last else None, done, held
 
 
-def choose(refs: list[ActRef], index: dict[tuple[str, str], str], done: dict[tuple[str, str], str],
+def choose(refs: list[ActRef], index: dict[tuple[str, str], str], done: dict[tuple[str, str], tuple[str, str]],
            start: date) -> list[ActRef]:
     """Atti da scaricare: quelli che mancano e quelli modificati dalla data indicata e non ancora elaborati."""
     out: dict[tuple[str, str], ActRef] = {}
     for ref in refs:
         seen = done.get(ref.key)
         new = ref.key not in index
-        changed = ref.modified[:10] >= start.isoformat() and (seen is None or ref.modified > seen)
+        # La fonte indica solo il giorno: se e lo stesso del nostro giro, dopo puo essere cambiato altro
+        changed = ref.modified[:10] >= start.isoformat() and (
+            seen is None or ref.modified > seen[0] or ref.modified[:10] >= seen[1])
         if (new or changed) and (ref.key not in out or ref.modified > out[ref.key].modified):
             out[ref.key] = ref
     return sorted(out.values(), key=lambda r: (r.gu_date, r.codice))

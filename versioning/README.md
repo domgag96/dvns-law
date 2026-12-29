@@ -158,3 +158,24 @@ DATABASE_URL='postgresql://...' python3 -m versioning.load_postgres --sqlite db.
 ```
 
 Alla fine confronta il numero di righe di ogni tabella e, per 300 atti a campione, tutte le righe una per una; il report contiene anche lo spazio occupato. Su Supabase serve la connessione diretta o il session pooler, non il transaction pooler.
+
+## Aggiornamento quotidiano
+
+`aggiorna.py` tiene aggiornato l'archivio dello Stato senza riscaricarlo. **È spento**: il workflow `aggiorna.yml` parte solo a mano.
+
+1. Chiede all'API di Normattiva gli atti modificati dall'ultimo giro riuscito e cerca nel catalogo gli atti nuovi, che non sempre compaiono fra i modificati. Ogni giro ricontrolla anche i 30 giorni precedenti.
+2. Scarica tutte le versioni dei soli atti interessati, uno alla volta e con una pausa fra le richieste. Se Normattiva blocca una richiesta si ferma e riprova al giro dopo.
+3. Ricostruisce quegli atti con lo stesso codice dell'archivio completo e li confronta con il database: se versioni, testo e collegamenti sono uguali non tocca nulla.
+4. Pubblica i cambiamenti in una sola transazione: se qualcosa va storto il database resta com'era.
+
+Un atto non si pubblica, e si riprova al giro dopo, se il testo è illeggibile, se il file contiene un altro atto, se mancano versioni già in archivio o se la ricostruzione non torna. Se gli atti da aggiornare sono più di 300 il giro si ferma e aspetta un controllo.
+
+Ogni giro lascia una riga in `law_sync_runs` e una per atto in `law_sync_acts`, leggibili da tutti: servono a mostrare a che data sono aggiornate le leggi e che cosa è cambiato. I testi che nessun atto usa più restano in `law_nodes`: occupano un po' di spazio ma non sono errori.
+
+```bash
+DATABASE_URL='postgresql://...' python3 -m versioning.aggiorna --dal 2026-12-23
+```
+
+È una prova: scarica, confronta e mostra che cosa cambierebbe. `--dal` serve solo al primo giro, con la data dell'archivio caricato. Per scrivere si aggiunge `--scrivi`; con `--completo` si confronta l'intero catalogo di Normattiva, previsto una volta a settimana per trovare eventuali atti mancanti.
+
+Per accenderlo: caricare l'archivio, creare il secret `DATABASE_URL` nel repository, fare un giro di prova e uno di scrittura a mano, poi togliere il commento a `schedule` nel workflow.

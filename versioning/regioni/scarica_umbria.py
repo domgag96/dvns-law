@@ -1,3 +1,6 @@
+"""Umbria: elenco di leggi e regolamenti anno per anno, poi il file XML di ogni atto."""
+
+import datetime
 import html
 import json
 import re
@@ -5,10 +8,11 @@ import sys
 
 from versioning.regioni.rete import Sito
 
-s = Sito(sys.argv[1])
 B = "https://leggi.alumbria.it/"
-atti = []
-for a in range(1971, 2027):
+
+
+def elenco_anno(s, a):
+    atti = []
     b = s.get(f"elenchi/lr{a}.html", B + "leggi_02.php", {"anno": a, "nLegge": "", "materia": "0"}) or b""
     for r in re.findall(r"<tr>(.*?)</tr>", b.decode("utf8", "replace"), re.S):
         td = re.findall(r"<td[^>]*>(.*?)</td>", r, re.S)
@@ -29,16 +33,28 @@ for a in range(1971, 2027):
     b = s.get(f"elenchi/rr{a}.html", B + "reg_02.php", {"anno": a}) or b""
     for f, n in re.findall(r'file=([^"\'>&]+\.xml)["\']?>\s*Regolamento\s+(\d+)/', b.decode("utf8", "replace")):
         atti.append({"tipo": "regolamento", "n": int(n), "anno": a, "file": f})
-json.dump(atti, open(sys.argv[1] + "/atti.json", "w"), ensure_ascii=False, indent=0)
-print("elenco", len(atti), flush=True)
-manca = []
-for i, x in enumerate(atti):
-    p = "lr" if x["tipo"] == "legge" else "rr"
-    nomi = [x["file"]] if x["file"] else [f"{p}{x['anno']}-{x['n']:02d}.xml"]
-    ok = any(((s.get("xml/" + n, B + "xml/" + n) or b"").lstrip()[:5] == b"<?xml") for n in nomi)
-    if not ok:
-        manca.append(x)
-    if i % 200 == 0:
-        print(i, flush=True)
-json.dump(manca, open(sys.argv[1] + "/mancanti.json", "w"), ensure_ascii=False, indent=0)
-print("FINE mancanti", len(manca), flush=True)
+    return atti
+
+
+def scarica_atto(s, x):
+    n = x["file"] or f"{'lr' if x['tipo'] == 'legge' else 'rr'}{x['anno']}-{x['n']:02d}.xml"
+    return (s.get("xml/" + n, B + "xml/" + n) or b"").lstrip()[:5] == b"<?xml"
+
+
+def main(cart):
+    s = Sito(cart)
+    atti = [x for a in range(1971, datetime.date.today().year + 1) for x in elenco_anno(s, a)]
+    json.dump(atti, open(cart + "/atti.json", "w"), ensure_ascii=False, indent=0)
+    print("elenco", len(atti), flush=True)
+    manca = []
+    for i, x in enumerate(atti):
+        if not scarica_atto(s, x):
+            manca.append(x)
+        if i % 200 == 0:
+            print(i, flush=True)
+    json.dump(manca, open(cart + "/mancanti.json", "w"), ensure_ascii=False, indent=0)
+    print("FINE mancanti", len(manca), flush=True)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

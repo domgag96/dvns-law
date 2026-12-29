@@ -37,6 +37,13 @@ def documento(t):
     return html.unescape(m[1]) if m else None
 
 
+def scarica_atto(s, k):
+    """None se la scheda non ha un documento, altrimenti se e' arrivato"""
+    b = s.get(f"schede/{k}.html", f"{E}/dettaglio-documento?id={k}")
+    u = documento(b.decode("utf8", "replace")) if b else None
+    return bool(s.get(f"documenti/{k}.bin", u)) if u else None
+
+
 def archivio_unico(cart):
     """scarica SLR3.zip e scrive i PDF in cart/pdf; ritorna gli (anno, numero) che contiene"""
     f = cart + "/storico.zip"
@@ -89,12 +96,9 @@ def main(cart, minuti=9999.0):
             if time.time() > fine:
                 print("FINE GIRO", i, "di", len(A), flush=True)
                 return
-            b = s.get(f"schede/{k}.html", f"{E}/dettaglio-documento?id={k}")
-            u = documento(b.decode("utf8", "replace")) if b else None
-            if not u:
+            if scarica_atto(s, k) is None:
                 senza.append(k)
                 continue
-            s.get(f"documenti/{k}.bin", u)
             if i % 40 == 0:
                 print(i, "di", len(A), flush=True)
         print("FINITO", len(A), "senza documento", senza, flush=True)

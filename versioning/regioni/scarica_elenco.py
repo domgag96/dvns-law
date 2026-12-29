@@ -1,4 +1,4 @@
-"""Scarica la pagina di ogni legge dell'elenco Normattiva di una Regione. Aspetta che l'elenco sia pronto."""
+"""Scarica la pagina di ogni legge di un elenco `raw/elenchi/NOME.json`. Aspetta che l'elenco sia pronto."""
 
 import json
 import os

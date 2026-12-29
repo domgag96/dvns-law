@@ -45,6 +45,16 @@ def serve(t, akn):
     )
 
 
+def da_avere(cart, u):
+    """[(file, indirizzo)] dei PDF in piu' che servono per un atto gia' scaricato"""
+    k = re.sub(r"[^\w.-]+", "_", u.split("regione.toscana:")[-1])
+    f = f"{cart}/atti/{k}.html"
+    if not os.path.exists(f):
+        return []
+    st, at = serve(open(f, encoding="utf8", errors="replace").read(), f"{cart}/akn/{k}.xml")
+    return [(f"{c}/{k}.pdf", h) for c, h in (("storico", st), ("attuale", at)) if h]
+
+
 def main(cart):
     s = Sito(cart, 2)
     s.get("home.html", B)
@@ -56,17 +66,10 @@ def main(cart):
         open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "elenco_toscana.json"), encoding="utf8")
     )
     for u in sorted(el):
-        k = re.sub(r"[^\w.-]+", "_", u.split("regione.toscana:")[-1])
-        f = f"{cart}/atti/{k}.html"
-        if not os.path.exists(f):
-            continue
-        st, at = serve(open(f, encoding="utf8", errors="replace").read(), f"{cart}/akn/{k}.xml")
-        if st:
-            L.append((f"storico/{k}.pdf", st))
-            c[0] += 1
-        if at:
-            L.append((f"attuale/{k}.pdf", at))
-            c[1] += 1
+        q = da_avere(cart, u)
+        L += q
+        c[0] += sum(f.startswith("storico/") for f, _ in q)
+        c[1] += sum(f.startswith("attuale/") for f, _ in q)
     print("da avere: storici", c[0], "attuali", c[1], flush=True)
     for n, (f, h) in enumerate(L):
         if not s.get(f, B + h):

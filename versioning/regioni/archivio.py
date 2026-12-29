@@ -21,6 +21,15 @@ create table versioni(urn,n int,data,data_certa int,articoli int,tipo,nota_del_s
 create table diff(urn,n int,articolo,azione,prima,dopo); create table collegamenti(da,a,data,tipo,n int,origine,dubbio int default 0);"""
 
 
+
+def gia_noti():
+    """Atti gia' nel database: servono a riconoscere le leggi citate quando se ne ricostruiscono solo alcune.
+
+    ATTI_NOTI e' un file con [[urn, e' legge, anno, numero, data, pubblicata]], preparato da aggiorna.py."""
+    f = os.environ.get("ATTI_NOTI")
+    return [tuple(x) for x in json.load(open(f, encoding="utf8"))] if f else []
+
+
 class Archivio:
     def __init__(s, db, regione):
         if os.path.exists(db):
@@ -35,7 +44,9 @@ class Archivio:
 
     def indice(s, atti):
         """atti: (urn, e' legge, anno, numero, data, pubblicata)"""
-        for u, L, a, n, d, p in atti:
+        atti = list(atti)
+        qui = {x[0] for x in atti}
+        for u, L, a, n, d, p in atti + [x for x in gia_noti() if x[0] not in qui]:
             s.I.setdefault((L, a, n), []).append((u, d, p))
             s.D[u] = (d, p)
 

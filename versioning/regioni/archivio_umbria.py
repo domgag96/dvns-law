@@ -1,6 +1,7 @@
 """Archivio locale dell'Umbria: atti, versioni, modifiche con fonte, collegamenti; piu controlli."""
 
 import collections
+import datetime
 import glob
 import json
 import os
@@ -10,6 +11,7 @@ import sys
 from concurrent.futures import ProcessPoolExecutor
 
 from versioning.regioni import leggi_umbria as umbria
+from versioning.regioni.archivio import gia_noti
 from versioning.regioni.note import estrai
 
 
@@ -42,7 +44,7 @@ def main(cart, db):
     k = collections.Counter()
     err = []
     diversi = []
-    oggi = "20261228"
+    oggi = f"{datetime.date.today():%Y%m%d}"
     with ProcessPoolExecutor(4) as p:
         for f, r, h, e in p.map(uno, fs, chunksize=8):
             if e:
@@ -123,10 +125,12 @@ def main(cart, db):
             )
     # aggancio per tipo+anno+numero quando la data nel riferimento e' sbagliata
     I = collections.defaultdict(set)
-    for (u,) in c.execute("select urn from atti"):
+    c.execute("create temp table presenti as select urn from atti")
+    c.executemany("insert into presenti values(?)", [x[:1] for x in gia_noti()])
+    for (u,) in c.execute("select distinct urn from presenti"):
         m = re.match(r"(.*:(?:legge|regolamento)):(\d{4})[^;]*;(\d+)$", u)
         m and I[m.groups()].add(u)
-    for (d,) in c.execute("select distinct da from collegamenti where da not in (select urn from atti)").fetchall():
+    for (d,) in c.execute("select distinct da from collegamenti where da not in (select urn from presenti)").fetchall():
         m = re.match(r"(.*:(?:legge|regolamento))[^:]*:(\d{4})[^;]*;0*(\d+)", d)
         s = I.get(m.groups()) if m else None
         if s and len(s) == 1:
@@ -141,7 +145,7 @@ def main(cart, db):
         "select distinct da from collegamenti where da like 'urn:nir:%' and da not like 'urn:nir:regione.umbria:%' and da not like 'urn:nir:stato:%'"
     ).fetchall():
         q = re.sub(r"^urn:nir:[^:]*:", "urn:nir:regione.umbria:", d)
-        if c.execute("select 1 from atti where urn=?", (q,)).fetchone():
+        if c.execute("select 1 from presenti where urn=?", (q,)).fetchone():
             k["rinvii con regione corretta"] += c.execute("update collegamenti set da=? where da=?", (q, d)).rowcount
     c.commit()
     print("identita", len(diversi), diversi[:12])

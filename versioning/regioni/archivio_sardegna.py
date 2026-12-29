@@ -163,13 +163,8 @@ def articoli_pdf(f):
     ]
 
 
-def main(cart, db):
-    A = []
-    for f in sorted(glob.glob(cart + "/elenco/*.json")):
-        A += json.load(open(f))["content"]
-    R = Archivio(db, "sardegna")
-    R.c.executescript("create table note(urn,articolo,azione,da,decorrenza,testo_precedente,nota)")
-    K = R.k
+def con_urn(A):
+    """aggiunge a ogni voce dell'elenco data, numero e urn"""
     L = []
     for a in A:
         a["d"] = "%04d-%02d-%02d" % tuple(a["date"])
@@ -185,7 +180,18 @@ def main(cart, db):
         if dup[a["u"]] > 1:
             visti[a["u"]] += 1
             a["u"] += f"~{visti[a['u']]}" if visti[a["u"]] > 1 else ""
-            K["urn doppie"] += 1
+    return L
+
+
+def main(cart, db):
+    A = []
+    for f in sorted(glob.glob(cart + "/elenco/*.json")):
+        A += json.load(open(f))["content"]
+    R = Archivio(db, "sardegna")
+    R.c.executescript("create table note(urn,articolo,azione,da,decorrenza,testo_precedente,nota)")
+    K = R.k
+    L = con_urn(A)
+    K["urn doppie"] = sum("~" in a["u"] for a in L)
     R.indice(
         [
             (a["u"], a["L"], int(a["d"][:4]), a["n"], a["d"], None)

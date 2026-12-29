@@ -1,4 +1,4 @@
-"""Calabria: scarica la pagina di ogni legge dell'elenco Normattiva, nei limiti di robots.txt del Consiglio regionale:
+"""Calabria: scarica la pagina di ogni legge dell'elenco, nei limiti di robots.txt del Consiglio regionale:
 solo fra le 06:00 e le 08:45 UTC, una pagina ogni 30 secondi. Si ferma da solo e riprende da dove era arrivato.
 Uso: python scarica_calabria.py CARTELLA elenco.json [minuti massimi]"""
 

@@ -21,6 +21,28 @@ def elenco(s):
             return A
 
 
+def scarica_atto(s, a):
+    """(testi dell'atto, quelli non arrivati)"""
+    i = a["id"]
+    persi = []
+    vig = s.get(f"vigenze/{i}.json", B + i + "/vigenze")
+    I = [i]
+    for x in json.loads(vig or b"[]"):
+        c = [r["id"] for r in x["revisions"] if r["current"]] or [x["id"]]
+        I += [z for z in c if z not in I]
+    if vig is None:
+        persi.append(i)
+    for j in I:
+        ok = None
+        if a["fileType"] == "AKN" or j != i:
+            ok = s.get(f"testi/{j}.html", f"{B}{j}/rendering")
+        if not ok:
+            ok = s.get(f"pdf/{j}.pdf", f"{B}{j}/files/pdf")
+        if not ok:
+            persi.append(i + " " + j)
+    return I, persi
+
+
 def main(cart, solo=None, limite=0, parte=None):
     s = Sito(cart, 0.6)
     A = elenco(s)
@@ -35,23 +57,9 @@ def main(cart, solo=None, limite=0, parte=None):
         if limite and time.time() - t0 > limite:
             print("tempo", n, len(A))
             return
-        i = a["id"]
-        vig = s.get(f"vigenze/{i}.json", B + i + "/vigenze")
-        I = [i]
-        for x in json.loads(vig or b"[]"):
-            c = [r["id"] for r in x["revisions"] if r["current"]] or [x["id"]]
-            I += [z for z in c if z not in I]
-        if vig is None:
-            persi.append(i)
-        for j in I:
-            nv += 1
-            ok = None
-            if a["fileType"] == "AKN" or j != i:
-                ok = s.get(f"testi/{j}.html", f"{B}{j}/rendering")
-            if not ok:
-                ok = s.get(f"pdf/{j}.pdf", f"{B}{j}/files/pdf")
-            if not ok:
-                persi.append(i + " " + j)
+        I, p = scarica_atto(s, a)
+        nv += len(I)
+        persi += p
         if n % 50 == 0:
             print(n, len(A), nv, "persi", len(persi), int(time.time() - t0), "s", flush=True)
     json.dump(

@@ -27,7 +27,7 @@ class Sito:
         if os.path.exists(f) and os.path.getsize(f):
             return open(f, "rb").read()
         os.makedirs(os.path.dirname(f), exist_ok=True)
-        for prova in range(2):
+        for prova in range(3):
             w = s.p - (time.time() - s.t)
             if w > 0:
                 time.sleep(w)
@@ -59,7 +59,7 @@ class Sito:
                 raise Rifiutato(f"{cod} {url}")
             if cod == "404":
                 break
-            time.sleep(5)
+            time.sleep((5, 30, 0)[prova])  # alcuni siti ogni tanto chiudono la connessione
         s.err += 1
         with open(os.path.join(s.c, "errori.jsonl"), "a") as l:
             l.write(json.dumps({"url": url, "codice": cod, "err": r.stderr[-150:]}) + "\n")

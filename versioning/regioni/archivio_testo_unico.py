@@ -266,6 +266,24 @@ def lazio(t):
     )
 
 
+NOTA = re.compile(r"\W*\d+\s*(?:[a-z]{3,}\s*)?[)\]]")
+
+
+def stacca_note(L):
+    """(righe dell'articolo, note numerate che lo seguono dopo la formula di chiusura della legge)"""
+    fine = next((n for n, x in enumerate(L) if re.search(r"\bfatto\s+obbligo\s+a\s+chiunque", x, re.I)), len(L))
+    j = next((n for n in range(fine + 1, len(L)) if NOTA.match(L[n]) or re.fullmatch(r"\W*NOTE\W*", L[n])), len(L))
+    note = []
+    for x in L[j:]:
+        if x.startswith("Elenco Allegati"):
+            break  # menu del sito
+        if NOTA.match(x):
+            note.append(x)
+        elif note and re.search(r"\w", x):
+            note[-1] += " " + x
+    return L[:j], note
+
+
 def basilicata(t):
     i = t.find('id="MainContent_LblLegge"')
     j = t.find("<footer", i)
@@ -300,6 +318,10 @@ def basilicata(t):
             for a, x in N
         ]
     pie = []
+    for a in list(A):  # dopo la formula finale ("e' fatto obbligo a chiunque spetti...") ci sono solo le note numerate
+        L, coda = stacca_note(A[a])
+        A[a] = L
+        pie += [(None, distesa(x)) for x in coda]
     for a in list(A):  # note a pie' di pagina, di solito "(1) Comma sostituito dall'art. ..."
         L = A[a]
         q = [

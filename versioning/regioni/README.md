@@ -11,12 +11,12 @@ Ogni Regione pubblica le sue leggi in modo diverso, quindi ha un programma che s
 | Umbria | versioni passate | 2.294 | 4.651 | 1.197 | 881 | 2.618 |
 | Liguria | versioni passate | 2.198 | 2.744 | 442 | 912 | 3.249 |
 | Sardegna | testo aggiornato e note; versioni passate solo per poche leggi | 2.631 | 2.691 | 11 | 99 | 2.937 |
-| Basilicata | solo testo aggiornato | 2.318 | 2.318 | 0 | 439 | 2.482 |
+| Basilicata | solo testo aggiornato | 2.318 | 2.318 | 0 | 439 | 2.497 |
 | Lazio | solo testo aggiornato | 2.533 | 2.533 | 0 | 980 | 3.721 |
 | Campania | solo testo originale | 1.856 | 1.856 | 0 | 147 | 1.712 |
 | Toscana | versioni passate | 4.377 | 9.671 | 3.263 | 2.459 | 5.691 |
 | Piemonte | versioni passate, tutte con data | 2.521 | 6.602 | 1.954 | 1.535 | 3.990 |
-| **Totale** | | **20.728** | **33.066** | **6.867** | **7.452** | **26.400** |
+| **Totale** | | **20.728** | **33.066** | **6.867** | **7.452** | **26.415** |
 
 I collegamenti sono coppie distinte di leggi: una ha modificato o abrogato l'altra. Dati scaricati il 27, 28 e 29 dicembre 2026.
 
@@ -63,7 +63,7 @@ python3 -m versioning.regioni.scarica_calabria raw/calabria raw/elenchi/calabria
 python3 -m versioning.regioni.scarica_toscana raw/toscana
 python3 -m versioning.regioni.scarica_toscana_storici raw/toscana   # secondo giro: testi storici in PDF
 python3 -m versioning.regioni.scarica_piemonte raw/piemonte
-python3 -m versioning.regioni.elenco_normattiva 2 4 8
+python3 -m versioning.regioni.elenco_testo_unico basilicata lazio
 python3 -m versioning.regioni.scarica_elenco basilicata
 python3 -m versioning.regioni.scarica_elenco lazio
 ```
@@ -104,7 +104,37 @@ Testo di una legge a una certa versione:
 select * from law_regional.text_at('urn:nir:regione.liguria:legge:...', 0);
 ```
 
-Le otto Regioni occupano 356,4 MB su Postgres.
+Le otto Regioni occupano 356,9 MB su Postgres.
+
+## Aggiornamento settimanale
+
+`aggiorna.py` tiene aggiornate le Regioni senza riscaricarle da capo. **È spento**: il workflow `aggiorna-regioni.yml` parte solo a mano.
+
+Quasi nessun sito dice quali leggi ha modificato. Per questo ogni giro riscarica:
+
+- le leggi nuove, che trova negli elenchi del sito;
+- le leggi che il sito segnala come cambiate (Sardegna e Basilicata);
+- le leggi degli ultimi quattro mesi e quelle citate nei loro testi, perché di solito sono quelle che vengono modificate;
+- le leggi rimandate al giro precedente;
+- a turno, un tredicesimo dell'archivio: ogni legge viene così ricontrollata almeno ogni tre mesi.
+
+Poi ricostruisce quelle leggi con gli stessi programmi dell'archivio completo e le confronta con il database. Se sono uguali non tocca nulla, altrimenti scrive i cambiamenti in una sola transazione.
+
+- **Basilicata e Lazio** pubblicano solo il testo in vigore. Quando cambia, il testo precedente resta nell'archivio come versione. La data è quella di pubblicazione della legge che lo ha modificato, segnata come non certa.
+- **Campania** pubblica solo il testo originale: si aggiungono le leggi nuove e le modifiche che dichiarano.
+- Una legge non si pubblica, e si riprova al giro dopo, se la pagina non arriva, se il testo sparisce o se mancano versioni già in archivio.
+- Se le leggi da ricontrollare sono più di 1.200, o se cambia più della metà di quelle controllate, il giro si ferma e aspetta una verifica: di solito vuol dire che il sito ha cambiato formato.
+- Se il sito rifiuta la connessione (401, 403 o 429) il giro finisce lì.
+
+Ogni giro lascia una riga in `sync_runs` e una per legge in `sync_acts`, leggibili da tutti.
+
+```bash
+DATABASE_URL='postgresql://...' python3 -m versioning.regioni.aggiorna umbria
+```
+
+È una prova: scarica, confronta e mostra che cosa cambierebbe. Per scrivere si aggiunge `--scrivi`; con `--solo URN` si controlla una sola legge. Oltre a `curl` e poppler serve `pandoc`.
+
+Per accenderlo: caricare l'archivio, creare il secret `DATABASE_URL` nel repository, fare un giro di prova e uno di scrittura a mano, poi togliere il commento a `schedule` nel workflow.
 
 ## Limiti
 
@@ -116,4 +146,4 @@ Le otto Regioni occupano 356,4 MB su Postgres.
 - **Toscana**: `elenco_toscana.json` è l'indice del sito con alcune date e indirizzi corretti. 237 atti non hanno il testo: il sito ne pubblica solo il titolo. Due versioni, delle leggi 40/2009 e 68/2011, sono PDF vuoti anche sul sito.
 - **Piemonte**: gli allegati che il sito offre solo come file separati compaiono con il titolo e senza contenuto.
 - 1.829 atti su 20.728 non hanno il testo: il sito lo omette, lo dà solo in allegato oppure l'atto è abrogato.
-- 303 collegamenti su 48.491 sono segnati come dubbi.
+- 312 collegamenti su 48.609 sono segnati come dubbi.

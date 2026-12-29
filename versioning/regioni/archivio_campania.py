@@ -483,6 +483,7 @@ def main(cart, db):
     R.indice([(x["urn"], x["tipo"] == "legge", x["anno"], x["num"], x["data"], x["pubbl"]) for x in L])
     M = []
     abr = {}
+    fuori = set()  # leggi abrogate per intero che non stanno in questo giro
     for x in L:
         for az, (l, a), n, d, tutta in modifiche(x["titolo"], x["arts"]):
             if isinstance(l, Generica) and not R.I.get((l, a, n)):
@@ -493,8 +494,11 @@ def main(cart, db):
                 continue
             if v != x["urn"]:
                 M.append((x["urn"], v, az))
-            if tutta and v in vis and v != x["urn"]:
-                abr.setdefault(v, x["urn"])
+            if tutta and v != x["urn"]:
+                if v in vis:
+                    abr.setdefault(v, x["urn"])
+                elif v in R.D:
+                    fuori.add(v)
     G = collections.defaultdict(set)
     for da, a, az in M:
         G[da].add((da, a, az, "testo della legge che modifica"))
@@ -526,6 +530,8 @@ def main(cart, db):
             ],
             G[x["urn"]],
         )
+    R.c.execute("create table abrogati_altrove(urn)")
+    R.c.executemany("insert into abrogati_altrove values(?)", sorted((v,) for v in fuori))
     print("da guardare", len(D), D[:25])
     R.fine()
 

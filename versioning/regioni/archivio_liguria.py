@@ -9,6 +9,7 @@ import sqlite3
 import sys
 from concurrent.futures import ProcessPoolExecutor
 
+from versioning.regioni.archivio import gia_noti
 from versioning.regioni.leggi_liguria import C, attuale, passate
 from versioning.regioni.pdfart import leggi as pdf
 from versioning.regioni.pdfart import norma
@@ -70,6 +71,11 @@ def main(db):
             I.setdefault((m[1] == "legge", int(m[2]), int(m[5])), []).append(
                 (u, r["akn"] and r["akn"]["pubblicata"], m[2] + "-" + m[3] + "-" + m[4])
             )
+
+    qui = {r["u"] for r in R}
+    for u, L, y, n, d, p in gia_noti():
+        if u not in qui:
+            I.setdefault((L, y, n), []).append((u, p, d))
 
     def urn(a, n, d, solo=True):
         s = I.get((*a, n)) or []

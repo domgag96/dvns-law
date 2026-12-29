@@ -1,0 +1,59 @@
+name: Aggiornamento leggi
+
+# Spento: parte solo a mano. Per accenderlo ogni giorno, dopo aver caricato l'archivio e provato un giro a mano,
+# togliere il commento alle righe di schedule (orari UTC) e creare il secret DATABASE_URL.
+on:
+  # schedule:
+  #   - cron: "23 4 * * 1-6"   # ogni giorno: ultime modifiche e atti nuovi
+  #   - cron: "23 4 * * 0"     # domenica: confronto con l'intero catalogo
+  workflow_dispatch:
+    inputs:
+      scrivi:
+        description: "Scrive nel database (altrimenti e solo una prova)"
+        type: boolean
+        default: false
+      completo:
+        description: "Confronta l'intero catalogo"
+        type: boolean
+        default: false
+      dal:
+        description: "Data da cui cercare le modifiche, AAAA-MM-GG (solo al primo giro)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aggiornamento-leggi
+  cancel-in-progress: false
+
+jobs:
+  normattiva:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      # Su Supabase usare l'indirizzo "session pooler": quello diretto e solo IPv6
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SCRIVI: ${{ github.event_name == 'schedule' || inputs.scrivi }}
+      COMPLETO: ${{ github.event.schedule == '23 4 * * 0' || inputs.completo }}
+      DAL: ${{ inputs.dal }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -m venv .venv && .venv/bin/pip install -r versioning/requirements.txt
+      - name: Aggiorna
+        run: |
+          args=(--report-out esito.json)
+          if [ "$SCRIVI" = true ]; then args+=(--scrivi); fi
+          if [ "$COMPLETO" = true ]; then args+=(--completo); fi
+          if [ -n "$DAL" ]; then args+=(--dal "$DAL"); fi
+          code=0
+          .venv/bin/python -m versioning.aggiorna "${args[@]}" || code=$?
+          if [ -f esito.json ]; then
+            { echo '```json'; head -c 200000 esito.json; echo; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # 2 = qualche atto rimandato al giro dopo: si segnala, ma non e un guasto
+          if [ "$code" = 2 ]; then echo "::warning::Alcuni atti sono rimandati al prossimo giro"; exit 0; fi
+          exit "$code"

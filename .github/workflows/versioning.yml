@@ -1,0 +1,34 @@
+name: Versioning
+
+on:
+  push:
+    branches: ["main"]
+    paths: ["versioning/**", ".github/workflows/versioning.yml"]
+  pull_request:
+    branches: ["main"]
+    paths: ["versioning/**", ".github/workflows/versioning.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -m venv .venv && .venv/bin/pip install -r versioning/requirements.txt
+      # I due ruoli esistono gia su Supabase; la migrazione assegna loro la sola lettura
+      - run: psql "$TEST_DATABASE_URL" -c 'create role anon' -c 'create role authenticated'
+      - run: .venv/bin/python -m unittest discover -s versioning/tests -v

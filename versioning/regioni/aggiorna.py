@@ -290,7 +290,10 @@ def ricostruisci(fonte: Fonte, urns: list[str], cart: Path) -> tuple[dict[str, L
 
 
 def confronta(fonte: Fonte, env: dict[str, str], scelte: dict[str, str], arrivate: list[str],
-              nuove: dict[str, Legge]) -> tuple[list[Esito], dict[str, Legge]]:
+              nuove: dict[str, Legge], rimandate: list[Esito]) -> tuple[list[Esito], dict[str, Legge]]:
+    # Di una legge rimandata possono essere arrivate solo alcune pagine: non si confronta e non si scrive
+    ferme = {chiave(e.urn) for e in rimandate}
+    nuove = {u: x for u, x in nuove.items() if chiave(u) not in ferme}
     vecchie = leggi_archivio(env, sorted(nuove.keys() & fonte.noti.keys()))
     noti = fonte.noti | {u: Atto(x.atto[0], x.atto[2], x.atto[3], x.atto[4] or "", x.atto[5] or "", x.atto[6],
                                  x.abrogata, bool(x.atto[8])) for u, x in nuove.items()}
@@ -426,7 +429,7 @@ def aggiorna(url: str, regione: str, cart: Path, *, scrittura: bool = False, max
                                    "guardare l'elenco e rilanciare con --max-atti")
         arrivate, esiti, fermo = scarica(fonte, scelte)
         ricostruite, altrove = ricostruisci(fonte, arrivate, cart)
-        confrontate, leggi = confronta(fonte, env, scelte, arrivate, ricostruite)
+        confrontate, leggi = confronta(fonte, env, scelte, arrivate, ricostruite, esiti)
         # Le leggi nuove dicono quali altre leggi sono cambiate: si guardano nello stesso giro
         extra = {u: "citata da una legge nuova" for u in sorted(citate(
             [t for e in confrontate if e.esito == "added" for t in leggi[e.urn].testo().values()], noti))
@@ -437,7 +440,7 @@ def aggiorna(url: str, regione: str, cart: Path, *, scrittura: bool = False, max
             arrivate += altre
             scelte |= extra
             ricostruite, altrove = ricostruisci(fonte, arrivate, cart)
-            confrontate, leggi = confronta(fonte, env, scelte, arrivate, ricostruite)
+            confrontate, leggi = confronta(fonte, env, scelte, arrivate, ricostruite, esiti)
         esiti += confrontate
         conta = Counter(e.esito for e in esiti)
         if (n := sum(e.esito == "changed" and "testo" in e.dettaglio for e in esiti)) > max(30, conta["unchanged"]) and not solo:

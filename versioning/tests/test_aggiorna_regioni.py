@@ -148,10 +148,12 @@ class DatabaseTest(unittest.TestCase):
                             f"'testo uno'), ('{u}', 0, '2', 1, 'initial', 'testo due'); insert into law_regional.links values "
                             f"({i + 1}, 'lazio', '{U}2026;30', '{u}', null, 'modificat', null, 'note')")
 
+    a_meta: tuple[str, ...] = ()  # leggi di cui sono arrivate solo alcune pagine
+
     def rileggi(self, leggi: dict[str, ag.Legge]):
         """Al posto dei file del sito, le leggi gia pronte"""
         def finto(fonte: siti.Fonte, urns: list[str], cart: Path):
-            return {u: leggi[u] for u in urns if u in leggi}, []
+            return {u: leggi[u] for u in [*urns, *self.a_meta] if u in leggi}, []
         return finto
 
     def giro(self, leggi: dict[str, ag.Legge], scarica: dict[str, object], scrittura: bool = True, **k: object) -> dict:
@@ -220,7 +222,11 @@ class DatabaseTest(unittest.TestCase):
     def test_missing_pages_are_retried_and_a_refusal_stops(self) -> None:
         u, leggi = self.nuova()
         a = f"{U}2001-01-01;5"
-        self.assertEqual(self.giro(leggi, {u: "", a: "pagina non arrivata"})["status"], "partial")
+        self.a_meta = (a,)
+        esito = self.giro(leggi, {u: "", a: "pagina non arrivata"})
+        self.a_meta = ()
+        self.assertEqual((esito["status"], esito["conteggi"]), ("partial", {"held": 1, "added": 1, "unchanged": 2}))
+        self.assertEqual(query(self.env, f"select count(*) from law_regional.versions where urn = '{a}'"), [["1"]])
         self.assertEqual(query(self.env, "select urn, detail from law_regional.sync_acts where outcome = 'held'"),
                          [[a, "pagina non arrivata"]])
         self.assertEqual({x["motivo"] for x in self.giro(leggi, {u: ""})["leggi"] if x["urn"] == a}, {"rimandata"})
